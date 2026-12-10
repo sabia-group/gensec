@@ -4,11 +4,10 @@ import numpy as np
 import pytest
 from ase import Atoms
 from ase.db import connect
-from ase.geometry import find_mic
 from ase.io import write
 
 from gensec.check_input import Check_input
-from gensec.contact_sampling import place_at_contact_distance
+from gensec.contact_sampling import calculate_z_gap_shift
 from gensec.structure import Structure
 
 
@@ -39,32 +38,29 @@ def parameters():
     }
 
 
-def nearest(film, surface):
-    vectors = film.positions[:, None] - surface.positions[None, :]
-    _, distances = find_mic(vectors.reshape(-1, 3), surface.cell, pbc=[True, True, False])
-    return distances.min()
-
-
-def test_periodic_skewed_cell_and_nonflat_surface():
-    cell = [[4, 0, 0], [1, 3, 0], [0, 0, 20]]
-    substrate = Atoms("CC", positions=[[0, 0, 0], [2, 1, -0.5]], cell=cell, pbc=True)
-    film = Atoms("HO", positions=[[3.9, 0, 5], [2.4, 1, 6]], cell=cell, pbc=True)
-    shift, actual, i, j = place_at_contact_distance(film, substrate, 2.5)
+def test_z_gap_for_tilted_replicated_film_is_independent_of_xy_and_cell():
+    substrate = Atoms("CC", positions=[[0, 0, -2], [1, 1, 1]],
+                      cell=[[4, 0, 1], [1, 3, 0], [0, 0, 20]])
+    film = Atoms("H4", positions=[[10, 10, 6], [11, 10, 7],
+                                 [20, 20, 5], [21, 20, 6]])
+    original = film.positions.copy()
+    shift = calculate_z_gap_shift(film, substrate, 2.5)
+    assert shift == pytest.approx(-1.5)
+    np.testing.assert_array_equal(film.positions, original)
     film.translate([0, 0, shift])
-    assert actual == pytest.approx(2.5)
-    assert nearest(film, substrate) == pytest.approx(2.5)
-    assert (i, j) == (0, 0)
-    assert film.positions[:, 2].min() >= substrate.positions[:, 2].max()
+    assert film.positions[:, 2].min() - substrate.positions[:, 2].max() == pytest.approx(2.5)
+    film.translate([100, -50, 0])
+    assert calculate_z_gap_shift(film, substrate, 2.5) == pytest.approx(0)
 
 
-def test_unreachable_and_multiple_film_atoms():
-    substrate = Atoms("C", positions=[[0, 0, 2]], cell=[10, 10, 30], pbc=True)
-    film = Atoms("HH", positions=[[0, 0, 7], [5, 5, 7]], cell=substrate.cell, pbc=True)
-    shift, actual, _, _ = place_at_contact_distance(film, substrate, 3)
-    film.translate([0, 0, shift])
-    assert actual == pytest.approx(3)
-    assert nearest(film, substrate) == pytest.approx(3)
-    assert place_at_contact_distance(film[1:], substrate, 2) is None
+def test_z_gap_can_raise_film_and_validates_inputs():
+    substrate = Atoms("C", positions=[[0, 0, 2]])
+    film = Atoms("H", positions=[[50, 50, 1]])
+    assert calculate_z_gap_shift(film, substrate, 3) == pytest.approx(4)
+    with pytest.raises(ValueError):
+        calculate_z_gap_shift(Atoms(), substrate, 3)
+    with pytest.raises(ValueError):
+        calculate_z_gap_shift(film, substrate, float("nan"))
 
 
 @pytest.mark.parametrize("changes", [
@@ -109,7 +105,7 @@ def test_original_manual_height_is_preserved(tmp_path, monkeypatch):
     assert conf["m0c2"] == 5
 
 
-def test_generation_saves_final_periodic_contact(tmp_path, monkeypatch):
+def test_generation_saves_final_z_gap(tmp_path, monkeypatch):
     from gensec.protocols import Protocol
 
     monkeypatch.chdir(tmp_path)
@@ -121,8 +117,11 @@ def test_generation_saves_final_periodic_contact(tmp_path, monkeypatch):
     row = connect("db_generated_visual.db").get(id=1)
     film = connect("db_generated.db").get(id=1).toatoms()
     surface = connect("db_generated_frames.db").get(id=1).toatoms()
-    assert row.contact_target == pytest.approx(3)
-    assert row.contact_distance == pytest.approx(3)
-    assert nearest(film, surface) == pytest.approx(3)
-    assert film.positions[:, 2].min() >= surface.positions[:, 2].max()
-    assert len(row.toatoms()) == len(film) + len(surface)
+    assert row.z_gap_target == pytest.approx(3)
+    assert row.z_gap == pytest.approx(3)
+    assert film.positions[:, 2].min() - surface.positions[:, 2].max() == pytest.approx(3)
+    assert "contact_target" not in row and "contact_distance" not in row
+    combined = row.toatoms()
+    assert len(combined) == len(film) + len(surface)
+    np.testing.assert_allclose(combined.positions[:len(film)], film.positions)
+    np.testing.assert_allclose(combined.positions[len(film):], surface.positions)

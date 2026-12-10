@@ -71,39 +71,6 @@ ase gui db_generated.db
 ase gui db_relaxed.db
 ```
 
-## Closest-contact height sampling
-
-Optionally add the following under `configuration.coms`:
-
-```json
-"z_contact": {
-  "activate": true,
-  "min_distance": 2.0,
-  "max_distance": 6.0
-}
-```
-
-The default bounds are 2 and 6 Å if omitted. For each trial a target is
-drawn uniformly, then the entire film is positioned so its closest 3D
-atom-centre distance to the substrate equals that target. The measurement
-includes lateral periodic images in the final supercell. All film atoms are
-kept above the highest substrate atom; unattainable targets are logged and
-rejected. For multiple film molecules, the distance is the single closest
-contact across the film. The target, measured distance and closest atom pair
-are logged; accepted rows store `contact_target` and `contact_distance`.
-
-The original random orientation sampler is unchanged. Before building the
-supercell, the molecule is temporarily placed high enough to clear the
-substrate. After contact placement, the usual clash and force checks run.
-This provisional height and the supercell checks may affect which trials
-survive. Accepted distances need not be uniformly distributed. Distance is
-between atom centres, not vdW surfaces: a 2 Å contact can overlap vdW radii.
-
-This mode requires a fixed frame, `unit_cell_method: "find"`, restricted COM
-sampling, one initial replica, and disabled database duplicate checking.
-Adsorption and `z_min_max` filters are unsupported in this mode. With
-`z_contact` inactive or absent, the original COM-height sampling is retained.
-
 ## Inputs and Examples
 
 - Parameter templates are available in `inputs/`.

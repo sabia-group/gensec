@@ -16,7 +16,7 @@ from gensec.training import run_training_pipeline
 from ase.io.trajectory import Trajectory
 
 from gensec.unit_cell_finder import Unit_cell_finder, gen_base_sheet
-from gensec.contact_sampling import place_at_contact_distance
+from gensec.contact_sampling import calculate_z_gap_shift
 
 # TODO: Add a permanent log containing at least all print outputs
 
@@ -152,7 +152,7 @@ class Protocol:
                 z_contact = parameters["configuration"]["coms"].get("z_contact", {})
                 contact_mode = z_contact.get("activate", False)
                 if contact_mode:
-                    contact_target = uniform(z_contact["min_distance"], z_contact["max_distance"])
+                    z_gap_target = uniform(z_contact["min_distance"], z_contact["max_distance"])
                     molecule = structure.molecules[0]
                     substrate_top = fixed_frame_sheet.fixed_frame.positions[:, 2].max()
                     provisional_shift = (
@@ -188,30 +188,26 @@ class Protocol:
                                 print(f"Supercell finder failed: {type(error).__name__}: {error}")
                                 is_good = False
                             if is_good and contact_mode:
-                                placement = place_at_contact_distance(
-                                    supercell_finder.F_atoms, supercell_finder.S_atoms, contact_target
+                                shift = calculate_z_gap_shift(
+                                    supercell_finder.F_atoms, supercell_finder.S_atoms, z_gap_target
                                 )
-                                if placement is None:
-                                    print(f"Contact target {contact_target:.4f} Å unattainable above substrate; rejecting trial.")
-                                    is_good = False
-                                else:
-                                    shift, actual, mol_index, sub_index = placement
-                                    for atoms in (supercell_finder.F_geo, supercell_finder.F_atoms):
-                                        atoms.translate([0, 0, shift])
-                                    supercell_finder.joined_atoms.positions[:len(supercell_finder.F_atoms), 2] += shift
-                                    film = supercell_finder.F_atoms
-                                    surface = supercell_finder.S_atoms
-                                    print(
-                                        f"Contact target {contact_target:.4f} Å; actual {actual:.4f} Å; "
-                                        f"film atom {mol_index} ({film[mol_index].symbol}), "
-                                        f"substrate atom {sub_index} ({surface[sub_index].symbol}); "
-                                        f"film COM z {film.get_center_of_mass()[2]:.4f} Å"
-                                    )
+                                for atoms in (supercell_finder.F_geo, supercell_finder.F_atoms):
+                                    atoms.translate([0, 0, shift])
+                                supercell_finder.joined_atoms.positions[:len(supercell_finder.F_atoms), 2] += shift
+                                film = supercell_finder.F_atoms
+                                surface = supercell_finder.S_atoms
+                                z_gap = float(film.positions[:, 2].min() - surface.positions[:, 2].max())
+                                if not np.isclose(z_gap, z_gap_target, atol=1e-7, rtol=0):
+                                    raise RuntimeError(f"Z-gap placement mismatch: target {z_gap_target}, actual {z_gap}.")
+                                print(
+                                    f"Z-gap target {z_gap_target:.4f} Å; actual {z_gap:.4f} Å; "
+                                    f"film COM z {film.get_center_of_mass()[2]:.4f} Å"
+                                )
                             if is_good:
                                 conf = structure.get_configuration(supercell_finder.F_atoms)
                                 if contact_mode:
-                                    conf["contact_target"] = contact_target
-                                    conf["contact_distance"] = actual
+                                    conf["z_gap_target"] = z_gap_target
+                                    conf["z_gap"] = z_gap
                                 fixed_frame_temp = Fixed_frame(parameters, supercell_finder.S_atoms)
                                 structure_temp = Structure(parameters, supercell_finder)
                                 if contact_mode:
