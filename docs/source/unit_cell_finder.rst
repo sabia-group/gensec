@@ -8,16 +8,62 @@ adaptive method. It seeks a compact, densely packed arrangement within the
 chosen search range and settings; it does not guarantee a globally densest
 packing.
 
-Alternatively, the film lattice vectors can be supplied in the geometry input
-file. Set ``supercell_finder.unit_cell_method`` to ``"inputfile"`` to use that
-cell instead of finding one for each configuration.
-
 In the generation workflow, ``supercell_finder.unit_cell_method: "find"``
 selects this finder before matching the molecular and substrate cells. The
 ``unit_cell_finder`` parameters control the angle range, grid size, optional
 first-vector scan, adaptive search and radius multiplier. The parameter is
 currently spelled ``seperation_factor``. Angles in the JSON parameters are in
 degrees; the direct Python function arguments use radians.
+
+Using a known unit cell
+-----------------------
+
+If the film lattice vectors are known, put them in the molecular geometry
+file and select ``"inputfile"`` instead of finding a new unit cell for each
+configuration. For example, a FHI-aims-format file ``film.in`` could start
+with the following vectors, followed by the atoms of one molecular unit cell:
+
+.. code-block:: text
+
+   lattice_vector  10.0   0.0   0.0
+   lattice_vector   0.0  12.0   0.0
+   lattice_vector   0.0   0.0  30.0
+   atom             0.0   0.0   0.0  C
+   # Add the remaining atoms of the molecular unit cell here.
+
+The lengths above are examples in angstroms. Replace the vectors and atom
+coordinates with those for your film. Then use these settings in your
+parameters file (alongside your fixed-frame and generation settings):
+
+.. code-block:: json
+
+   {
+     "geometry": {"filename": "film.in", "format": "aims"},
+     "supercell_finder": {"activate": true, "unit_cell_method": "inputfile"},
+     "configuration": {
+       "coms": {
+         "activate": true,
+         "values": "given",
+         "z_values": "identical",
+         "z_axis": [3.0, 6.0, 7]
+       }
+     }
+   }
+
+The three ``z_axis`` values specify the minimum and maximum molecular
+centre-of-mass heights and the number of grid points to sample, in angstroms.
+Choose your own sampling range and other configuration settings as needed.
+The supercell finder uses the supplied film cell to match the substrate once
+before sampling configurations.
+
+.. note::
+
+   This fixes the *input* film unit cell, not necessarily the lattice of the
+   final matched film. Supercell matching can stretch the film lattice to
+   match the substrate; inspect the resulting cell and transformation if
+   exact lattice constants are important. The :doc:`vertical-gap sampler
+   <contact_sampling>` currently requires ``unit_cell_method: "find"`` and
+   cannot be combined with ``"inputfile"``.
 
 Example
 -------
