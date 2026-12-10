@@ -235,6 +235,33 @@ def Check_input(parameters):
             
     if "number_of_replicas" not in parameters:
         parameters["number_of_replicas"] = 1
+
+    coms = parameters["configuration"]["coms"]
+    z_contact = coms.get("z_contact", {})
+    if not isinstance(z_contact, dict):
+        raise ValueError("configuration.coms.z_contact must be an object.")
+    if z_contact.get("activate", False):
+        unknown = set(z_contact) - {"activate", "min_distance", "max_distance"}
+        if unknown:
+            raise ValueError(f"Unknown z_contact settings: {sorted(unknown)}.")
+        if not generate_active or not _is_active(parameters["fixed_frame"]) or not _is_active(coms):
+            raise ValueError("z_contact requires active generation, fixed frame and COM sampling.")
+        if not _is_active(parameters["supercell_finder"]) or parameters["supercell_finder"]["unit_cell_method"] != "find":
+            raise ValueError("z_contact requires supercell_finder with unit_cell_method 'find'.")
+        if coms.get("values") != "restricted":
+            raise ValueError("z_contact requires COM values 'restricted'.")
+        if parameters["number_of_replicas"] != 1:
+            raise ValueError("z_contact requires number_of_replicas 1.")
+        if protocol.get("check_db", False):
+            raise ValueError("z_contact does not support protocol.check_db.")
+        if _is_active(parameters["configuration"]["adsorption"]) or "z_min_max" in parameters["configuration"]:
+            raise ValueError("z_contact cannot be combined with adsorption or z_min_max height filters.")
+        for key, default in (("min_distance", 2.0), ("max_distance", 6.0)):
+            value = z_contact.setdefault(key, default)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value <= 0:
+                raise ValueError(f"configuration.coms.z_contact.{key} must be a finite positive number.")
+        if z_contact["max_distance"] < z_contact["min_distance"]:
+            raise ValueError("z_contact.max_distance must be at least min_distance.")
     
     if "trials" not in parameters:
         parameters["trials"] = 1000

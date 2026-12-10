@@ -298,7 +298,7 @@ class Structure:
             if parameters["configuration"]["coms"]["values"] == "restricted":
                 x = parameters["configuration"]["coms"]["x_axis"]
                 y = parameters["configuration"]["coms"]["y_axis"]
-                z = parameters["configuration"]["coms"]["z_axis"]
+                z = parameters["configuration"]["coms"].get("z_axis")
 
                 x_space = np.linspace(
                     start=x[0], stop=x[1], num=x[2], endpoint=True
@@ -306,9 +306,12 @@ class Structure:
                 y_space = np.linspace(
                     start=y[0], stop=y[1], num=y[2], endpoint=True
                 )
-                z_space = np.linspace(
-                    start=z[0], stop=z[1], num=z[2], endpoint=True
-                )
+                if parameters["configuration"]["coms"].get("z_contact", {}).get("activate", False):
+                    z_space = [0.0]
+                else:
+                    z_space = np.linspace(
+                        start=z[0], stop=z[1], num=z[2], endpoint=True
+                    )
                 com = np.array(
                     [choice(x_space), choice(y_space), choice(z_space)]
                 )

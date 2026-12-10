@@ -76,6 +76,13 @@ class Supercell_finder:
         lambda_1 = np.sqrt(np.linalg.norm(F_match_rot_1[:, :, 0] - S_match_mat[:, :, 0], axis=-1)**2 + np.linalg.norm(F_match_rot_1[:, :, 1] - S_match_mat[:, :, 1], axis=-1)**2)
         lambda_2 = np.sqrt(np.linalg.norm(F_match_rot_2[:, :, 0] - S_match_mat[:, :, 0], axis=-1)**2 + np.linalg.norm(F_match_rot_2[:, :, 1] - S_match_mat[:, :, 1], axis=-1)**2)
 
+        lambda_1 = _stretch_only_scores(lambda_1, Sigma_1)
+        lambda_2 = _stretch_only_scores(lambda_2, Sigma_2)
+        if not np.isfinite(lambda_1).any() and not np.isfinite(lambda_2).any():
+            raise ValueError(
+                "No supercell found with both principal stretches greater than or equal to 1."
+            )
+
         sorted_ind_lambda_1 = np.argsort(lambda_1)
         sorted_ind_lambda_2 = np.argsort(lambda_2)
         self.works = False
@@ -86,19 +93,9 @@ class Supercell_finder:
             min_1 = lambda_1[argmin_1]
             argmin_2 = sorted_ind_lambda_2[self.attempts]
             min_2 = lambda_2[argmin_2]
-            
-            
-            
-            # TODO: Not working yet:
-            # # The following makes sure that the supercell returned only contains stretches,
-            # if (self.attempts == self.parameters['supercell_finder']['max_attempts'] - 1) and (self.parameters['supercell_finder']['max_attempts'] > 1):
-            #     lambda_1 = lambda_1 * (1 + (~(Sigma_1 >= 1).all(axis = 1)) * 1e5)
-            #     lambda_2 = lambda_2 * (1 + (~(Sigma_2 >= 1).all(axis = 1)) * 1e5)
-            #     
-            #     min_1 = np.min(lambda_1)
-            #     argmin_1 = np.argmin(lambda_1)
-            #     min_2 = np.min(lambda_2)
-            #     argmin_2 = np.argmin(lambda_2)
+
+            if not np.isfinite(min_1) and not np.isfinite(min_2):
+                break
             
             if min_1 <= min_2:
                 self.lambda_min = min_1
@@ -490,6 +487,11 @@ def svd2(A):
     
     
     return np.squeeze(U), np.squeeze(s), np.squeeze(VT)
+
+def _stretch_only_scores(scores, singular_values):
+    singular_values = np.atleast_2d(singular_values)
+    stretch_only = np.all(singular_values >= 1.0, axis=-1)
+    return np.where(stretch_only, scores, np.inf)
 
 def inv2(A: np.ndarray) -> np.ndarray:
     """

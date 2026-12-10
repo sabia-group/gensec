@@ -144,6 +144,11 @@ def find_optimal_second_vector(mol, dimer1, s1, min_angle=np.radians(20), max_an
     best_theta = None
     best_s2 = None
     thetas = np.linspace(min_angle, max_angle, n_steps)
+    pos = dimer1.get_positions()
+    T1 = pos[len(mol):].mean(axis=0) - pos[:len(mol)].mean(axis=0)
+    back = mol.copy()
+    back.translate(-T1)
+    dimer1 = back + dimer1          # widen to {mol - T1, mol, mol + T1}
     dimer1_pos = dimer1.get_positions()
     atomic_nums1 = np.array(dimer1.get_atomic_numbers(), dtype=int)
     radii1 = vdw_array[atomic_nums1]
