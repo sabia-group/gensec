@@ -3,6 +3,7 @@
 
 import ase.db
 import os
+from random import uniform
 import numpy as np
 from ase.io import  write
 from gensec.structure import Structure, Fixed_frame
@@ -15,6 +16,7 @@ from gensec.training import run_training_pipeline
 from ase.io.trajectory import Trajectory
 
 from gensec.unit_cell_finder import Unit_cell_finder, gen_base_sheet
+from gensec.contact_sampling import calculate_z_gap_shift
 
 # TODO: Add a permanent log containing at least all print outputs
 
@@ -147,6 +149,18 @@ class Protocol:
                     _, conf = structure.create_configuration(parameters)
                 # Apply the configuration to structure
                 structure.apply_conf(conf)
+                z_contact = parameters["configuration"]["coms"].get("z_contact", {})
+                contact_mode = z_contact.get("activate", False)
+                if contact_mode:
+                    z_gap_target = uniform(z_contact["min_distance"], z_contact["max_distance"])
+                    molecule = structure.molecules[0]
+                    substrate_top = fixed_frame_sheet.fixed_frame.positions[:, 2].max()
+                    provisional_shift = (
+                        substrate_top - molecule.positions[:, 2].min()
+                        + max(z_contact["max_distance"], structure.clashes_with_fixed_frame) + 1.0
+                    )
+                    molecule.translate([0, 0, provisional_shift])
+                    conf["m0c2"] = molecule.get_center_of_mass()[2]
                 if parameters["supercell_finder"]["activate"] and parameters["supercell_finder"]["unit_cell_method"] == "find":
                     oriented_mol = structure.atoms_object()
 
@@ -170,9 +184,38 @@ class Protocol:
                             supercell_finder.set_unit_cell('find', oriented_mol_with_cell)    # TODO: Input parameters (dont restrict to standard ones in definition of the function) and add all to check input
                             try:
                                 supercell_finder.run()
+                            except Exception as error:
+                                print(f"Supercell finder failed: {type(error).__name__}: {error}")
+                                is_good = False
+                            if is_good and contact_mode:
+                                shift = calculate_z_gap_shift(
+                                    supercell_finder.F_atoms, supercell_finder.S_atoms, z_gap_target
+                                )
+                                for atoms in (supercell_finder.F_geo, supercell_finder.F_atoms):
+                                    atoms.translate([0, 0, shift])
+                                supercell_finder.joined_atoms.positions[:len(supercell_finder.F_atoms), 2] += shift
+                                film = supercell_finder.F_atoms
+                                surface = supercell_finder.S_atoms
+                                z_gap = float(film.positions[:, 2].min() - surface.positions[:, 2].max())
+                                if not np.isclose(z_gap, z_gap_target, atol=1e-7, rtol=0):
+                                    raise RuntimeError(f"Z-gap placement mismatch: target {z_gap_target}, actual {z_gap}.")
+                                print(
+                                    f"Z-gap target {z_gap_target:.4f} Å; actual {z_gap:.4f} Å; "
+                                    f"film COM z {film.get_center_of_mass()[2]:.4f} Å"
+                                )
+                            if is_good:
                                 conf = structure.get_configuration(supercell_finder.F_atoms)
+                                if contact_mode:
+                                    conf["z_gap_target"] = z_gap_target
+                                    conf["z_gap"] = z_gap
                                 fixed_frame_temp = Fixed_frame(parameters, supercell_finder.S_atoms)
                                 structure_temp = Structure(parameters, supercell_finder)
+                                if contact_mode:
+                                    count = len(structure.atoms)
+                                    structure_temp.molecules = [
+                                        supercell_finder.F_atoms[i:i + count]
+                                        for i in range(0, len(supercell_finder.F_atoms), count)
+                                    ]
                                 if all_right(structure_temp, fixed_frame_temp):
                                     if parameters["configuration"]["check_forces"]["activate"] == True:
                                         if "max_atoms" in parameters["supercell_finder"] and len(supercell_finder.joined_atoms) > parameters["supercell_finder"]["max_atoms"]:
@@ -201,9 +244,6 @@ class Protocol:
 
                                 else:
                                     is_good = False
-                            except:
-                                print("Supercell finder failed")
-                                is_good = False
                         else:
                             merged = merge_together(structure, fixed_frame)
                             if parameters["configuration"]["check_forces"]["activate"]:
