@@ -267,7 +267,7 @@ class WallRelaxation:
         return atoms
 
     def _evaluate(self, x):
-        """Energy per molecule and its gradient with respect to x."""
+        """Energy per cell and its gradient with respect to x."""
         atoms = self._layer(x)
         atoms.calc = self._calc()
         energy_ml = atoms.get_potential_energy()
@@ -353,7 +353,7 @@ class WallRelaxation:
             "wall_max_gradient": float(np.abs(g_final).max()),
         }
         print(
-            f"Wall relaxation: E {e0:.4f} -> {e_final:.4f} eV/mol in {result.nit} steps; "
+            f"Wall relaxation: E {e0:.4f} -> {e_final:.4f} eV per cell in {result.nit} steps; "
             f"a {a:.3f} A, b {b:.3f} A, gamma {info['wall_gamma']:.2f} deg, "
             f"COM height {x[4]:.3f} A, converged {info['wall_converged']}"
         )

@@ -166,6 +166,16 @@ class Protocol:
                     )
                     molecule.translate([0, 0, provisional_shift])
                     conf["m0c2"] = molecule.get_center_of_mass()[2]
+                elif wall_relaxation is not None:
+                    # The wall relaxation sets the height later. Lift the layer clear of the
+                    # substrate so the pre-check below only rejects clashes within the layer,
+                    # not orientations that would clash at the sampled COM height.
+                    substrate_top = fixed_frame_sheet.fixed_frame.positions[:, 2].max()
+                    lowest = min(m.positions[:, 2].min() for m in structure.molecules)
+                    lift = substrate_top - lowest + structure.clashes_with_fixed_frame + 1.0
+                    if lift > 0:
+                        for m in structure.molecules:
+                            m.translate([0, 0, lift])
                 if parameters["supercell_finder"]["activate"] and parameters["supercell_finder"]["unit_cell_method"] == "find":
                     oriented_mol = structure.atoms_object()
 

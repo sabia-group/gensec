@@ -34,7 +34,7 @@ gap is stored as ``wall_gap`` and the sampled one as ``z_gap``.
 
 Accepted database rows store ``wall_height``, ``wall_a``, ``wall_b``,
 ``wall_gamma``, ``wall_area``, the energies ``wall_energy`` (total per
-molecule), ``wall_energy_ml`` and ``wall_energy_wall``, and
+cell), ``wall_energy_ml`` and ``wall_energy_wall``, and
 ``wall_converged``.
 
 The wall
