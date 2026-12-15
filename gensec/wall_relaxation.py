@@ -212,7 +212,18 @@ def make_universal_calculator(settings=None):
 
 
 def reduce_2d(a1, a2):
-    """Lagrange-Gauss reduction of a 2D lattice basis, keeping handedness."""
+    """Lagrange-Gauss reduction of a 2D lattice basis, keeping handedness.
+
+    Returns the basis of the same lattice with the two shortest possible
+    vectors (|a1| <= |a2| <= |a2 +- a1|), so the relaxed cell handed to the
+    supercell finder is as compact as possible. Algorithm from:
+
+    * J.-L. Lagrange, "Recherches d'arithmetique", Nouv. Mem. Acad. Roy.
+      Sci. Belles Lettres Berlin (1773).
+    * C. F. Gauss, Disquisitiones Arithmeticae (1801), art. 171.
+    * P. Q. Nguyen and D. Stehle, "Low-dimensional lattice basis reduction
+      revisited", ACM Trans. Algorithms 5, 46 (2009).
+    """
     a1, a2 = np.array(a1, float), np.array(a2, float)
     for _ in range(100):
         if a2 @ a2 < a1 @ a1:
@@ -313,6 +324,8 @@ class WallRelaxation:
             history.append(e)
             return e, g
 
+        # L-BFGS-B (scipy): R. H. Byrd, P. Lu, J. Nocedal and C. Zhu, SIAM J. Sci.
+        # Comput. 16, 1190 (1995); C. Zhu et al., ACM Trans. Math. Softw. 23, 550 (1997).
         bounds = [(None, None)] * 4 + [(h_min, None)]
         result = minimize(fun, x0, jac=True, method="L-BFGS-B", bounds=bounds,
                           options={"maxiter": self.steps, "gtol": self.fmax,

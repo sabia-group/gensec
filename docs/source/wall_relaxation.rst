@@ -17,10 +17,12 @@ finder:
 #. The molecule keeps its sampled orientation and internal geometry (rigid).
 #. It is placed above a 9-3 Lennard-Jones wall at ``z = 0``.
 #. The four in-plane lattice components and the centre-of-mass height above
-   the wall are relaxed together (L-BFGS-B with analytic gradients). The
+   the wall are relaxed together with SciPy's L-BFGS-B [Byrd1995]_ [Zhu1997]_
+   using analytic gradients. The
    molecule-molecule energy comes from a universal MACE potential; the wall
    adds an analytic per-atom term.
-#. The relaxed cell (Gauss-reduced) is passed to the supercell finder. The
+#. The relaxed cell, Lagrange-Gauss reduced to its two shortest vectors
+   [Lagrange1773]_ [Gauss1801]_ [Nguyen2009]_, is passed to the supercell finder. The
    wall plane is identified with the topmost substrate atomic layer, so the
    relaxed COM height is kept in the generated structure.
 
@@ -70,6 +72,20 @@ sigma_i (angstrom)]`` directly, without scaling. Other keys:
 the wall, default 1 angstrom) and ``z_cell_length`` (defaults to the
 supercell finder value). The step requires ``supercell_finder`` with
 ``unit_cell_method: "find"`` and the ``mace-torch`` package.
+
+References
+----------
+
+.. [Lagrange1773] J.-L. Lagrange, "Recherches d'arithmétique", Nouveaux
+   Mémoires de l'Académie Royale des Sciences et Belles-Lettres de Berlin (1773).
+.. [Gauss1801] C. F. Gauss, *Disquisitiones Arithmeticae* (1801), art. 171.
+.. [Nguyen2009] P. Q. Nguyen and D. Stehlé, "Low-dimensional lattice basis
+   reduction revisited", ACM Trans. Algorithms 5, 46 (2009).
+.. [Byrd1995] R. H. Byrd, P. Lu, J. Nocedal and C. Zhu, "A limited memory
+   algorithm for bound constrained optimization", SIAM J. Sci. Comput. 16,
+   1190 (1995).
+.. [Zhu1997] C. Zhu, R. H. Byrd, P. Lu and J. Nocedal, "Algorithm 778:
+   L-BFGS-B", ACM Trans. Math. Softw. 23, 550 (1997).
 
 Python reference
 ----------------
