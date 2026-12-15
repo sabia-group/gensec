@@ -263,6 +263,27 @@ def Check_input(parameters):
         if z_contact["max_distance"] < z_contact["min_distance"]:
             raise ValueError("z_contact.max_distance must be at least min_distance.")
     
+    wall_relaxation = parameters.setdefault("wall_relaxation", {"activate": False})
+    if not isinstance(wall_relaxation, dict):
+        raise ValueError("wall_relaxation must be an object.")
+    if _is_active(wall_relaxation.get("activate", False)):
+        unknown = set(wall_relaxation) - {
+            "activate", "calculator", "wall", "fmax", "steps", "initial_height", "min_clearance", "z_cell_length",
+        }
+        if unknown:
+            raise ValueError(f"Unknown wall_relaxation settings: {sorted(unknown)}.")
+        if not _is_active(parameters["supercell_finder"]) or parameters["supercell_finder"]["unit_cell_method"] != "find":
+            raise ValueError("wall_relaxation requires supercell_finder with unit_cell_method 'find'.")
+        wall_relaxation.setdefault("calculator", {})
+        wall_relaxation["calculator"].setdefault("model", "mace_off")
+        wall_relaxation.setdefault("wall", {})
+        wall_relaxation.setdefault("fmax", 1e-3)
+        wall_relaxation.setdefault("steps", 200)
+        wall_relaxation.setdefault("min_clearance", 1.0)
+        wall_relaxation.setdefault("z_cell_length", parameters["supercell_finder"]["z_cell_length"])
+        if z_contact.get("activate", False):
+            print("wall_relaxation and z_contact are both active: z_contact resamples the relaxed height.")
+
     if "trials" not in parameters:
         parameters["trials"] = 1000
         
