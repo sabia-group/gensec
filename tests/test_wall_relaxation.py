@@ -197,3 +197,35 @@ def test_mace_off_benzene_layer():
     # Benzene monolayer on graphite: commensurate sqrt(7) x sqrt(7), 36.7 A^2 per molecule.
     assert info["wall_area"] == pytest.approx(36.7, rel=0.1)
     assert info["wall_height"] == pytest.approx(3.35, abs=0.1)
+
+
+def test_z_contact_samples_around_relaxed_gap(tmp_path, monkeypatch):
+    import gensec.protocols as protocols
+
+    monkeypatch.chdir(tmp_path)
+
+    class ToyWallRelaxation(WallRelaxation):
+        def __init__(self, params):
+            super().__init__(params, calculator=toy_calculator())
+
+    monkeypatch.setattr(protocols, "WallRelaxation", ToyWallRelaxation)
+    write("molecule.extxyz", Atoms("H2", positions=[[0, 0, 0], [0.74, 0, 0]], cell=[3, 3, 30], pbc=True))
+    write("surface.extxyz", Atoms("C", positions=[[0, 0, 0]], cell=[3, 3, 30], pbc=True))
+    p = parameters()
+    p["configuration"]["coms"]["z_contact"] = {"activate": True, "min_offset": -0.3, "max_offset": 0.2}
+    protocols.Protocol().run(p)
+    row = connect("db_generated_visual.db").get(id=1)
+    assert row.wall_gap - 0.3 - 1e-9 <= row.z_gap <= row.wall_gap + 0.2 + 1e-9
+    assert row.z_gap == pytest.approx(row.z_gap_target)
+
+
+def test_z_contact_offsets_are_validated(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = parameters()
+    p["configuration"]["coms"]["z_contact"] = {"activate": True, "min_offset": 0.5, "max_offset": -0.5}
+    with pytest.raises(ValueError):
+        Check_input(p)
+    p = parameters()
+    p["configuration"]["coms"]["z_contact"] = {"activate": True}
+    checked = Check_input(p)["configuration"]["coms"]["z_contact"]
+    assert (checked["min_offset"], checked["max_offset"]) == (-0.5, 0.5)

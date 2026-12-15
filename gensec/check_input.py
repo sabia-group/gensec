@@ -241,7 +241,7 @@ def Check_input(parameters):
     if not isinstance(z_contact, dict):
         raise ValueError("configuration.coms.z_contact must be an object.")
     if z_contact.get("activate", False):
-        unknown = set(z_contact) - {"activate", "min_distance", "max_distance"}
+        unknown = set(z_contact) - {"activate", "min_distance", "max_distance", "min_offset", "max_offset"}
         if unknown:
             raise ValueError(f"Unknown z_contact settings: {sorted(unknown)}.")
         if not generate_active or not _is_active(parameters["fixed_frame"]) or not _is_active(coms):
@@ -282,7 +282,15 @@ def Check_input(parameters):
         wall_relaxation.setdefault("min_clearance", 1.0)
         wall_relaxation.setdefault("z_cell_length", parameters["supercell_finder"]["z_cell_length"])
         if z_contact.get("activate", False):
-            print("wall_relaxation and z_contact are both active: z_contact resamples the relaxed height.")
+            # With the wall relaxation, z_contact samples the gap around the relaxed one:
+            # target gap = relaxed gap + uniform(min_offset, max_offset).
+            for key, default in (("min_offset", -0.5), ("max_offset", 0.5)):
+                value = z_contact.setdefault(key, default)
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value):
+                    raise ValueError(f"configuration.coms.z_contact.{key} must be a finite number.")
+            if z_contact["max_offset"] < z_contact["min_offset"]:
+                raise ValueError("z_contact.max_offset must be at least min_offset.")
+            print("wall_relaxation and z_contact are both active: z_contact samples offsets around the relaxed gap.")
 
     if "trials" not in parameters:
         parameters["trials"] = 1000
