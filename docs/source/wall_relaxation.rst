@@ -14,7 +14,10 @@ Workflow
 For each generated trial, after the unit cell finder and before the supercell
 finder:
 
-#. The molecule keeps its sampled orientation and internal geometry (rigid).
+#. Each molecule keeps its sampled orientation and internal geometry (rigid).
+   With several molecules per cell, each one is its own rigid body: it gets its
+   own COM height, and its in-plane COM keeps its fractional coordinates, so
+   the arrangement shrinks, stretches or shears uniformly with the cell.
 #. It is placed above a 9-3 Lennard-Jones wall at ``z = 0``.
 #. The four in-plane lattice components and the centre-of-mass height above
    the wall are relaxed together with SciPy's L-BFGS-B [Byrd1995]_ [Zhu1997]_
@@ -32,7 +35,7 @@ atom) is the relaxed gap plus a uniform offset in
 [``min_offset``, ``max_offset``] (defaults -0.5 and 0.5 angstrom). The relaxed
 gap is stored as ``wall_gap`` and the sampled one as ``z_gap``.
 
-Accepted database rows store ``wall_height``, ``wall_a``, ``wall_b``,
+Accepted database rows store ``wall_height`` (layer COM), ``wall_height_m0``, ``wall_height_m1``, ... (per molecule), ``wall_a``, ``wall_b``,
 ``wall_gamma``, ``wall_area``, the energies ``wall_energy`` (total per
 cell), ``wall_energy_ml`` and ``wall_energy_wall``, and
 ``wall_converged``.

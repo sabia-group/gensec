@@ -201,7 +201,8 @@ class Protocol:
                                 # Relax the in-plane lattice and COM height of the rigid layer on a
                                 # featureless vdW wall before matching it to the substrate.
                                 try:
-                                    oriented_mol_with_cell, wall_info = wall_relaxation.relax(oriented_mol_with_cell)
+                                    oriented_mol_with_cell, wall_info = wall_relaxation.relax(
+                                        oriented_mol_with_cell, [len(m) for m in structure.molecules])
                                     if contact_mode:
                                         # Sample the gap around the relaxed one; the wall plane is the top substrate layer.
                                         relaxed_gap = float(oriented_mol_with_cell.positions[:, 2].min())

@@ -238,7 +238,13 @@ def reduce_2d(a1, a2):
 
 
 class WallRelaxation:
-    """Relax in-plane lattice and COM height of a rigid molecular layer.
+    """Relax the in-plane lattice and molecular heights of a rigid layer.
+
+    Every molecule in the cell is a rigid body with fixed orientation. The
+    free variables are the four in-plane lattice components and the COM
+    height of each molecule above the wall. The in-plane COM of each molecule
+    keeps its fractional coordinates, so the relative arrangement of the
+    molecules shrinks, stretches or shears uniformly with the cell.
 
     :param parameters: the ``wall_relaxation`` block of the input file.
     :param calculator: optional ASE calculator for molecule-molecule
@@ -259,10 +265,33 @@ class WallRelaxation:
             self.calculator = make_universal_calculator(self.parameters.get("calculator"))
         return self.calculator
 
+    def _setup(self, mol, molecule_sizes=None):
+        """Split the layer into rigid molecules and store their geometry."""
+        sizes = list(molecule_sizes) if molecule_sizes else [len(mol)]
+        if sum(sizes) != len(mol) or min(sizes) < 1:
+            raise ValueError("molecule_sizes must add up to the number of atoms.")
+        self._symbols = mol.get_chemical_symbols()
+        self._index = np.repeat(np.arange(len(sizes)), sizes)
+        self._n_mol = len(sizes)
+        self._rel = np.empty((len(mol), 3))
+        com_xy = np.empty((self._n_mol, 2))
+        self._masses = np.empty(self._n_mol)
+        for k in range(self._n_mol):
+            part = mol[self._index == k]
+            com = part.get_center_of_mass()
+            self._rel[self._index == k] = part.positions - com
+            com_xy[k] = com[:2]
+            self._masses[k] = part.get_masses().sum()
+        # Fractional in-plane COM coordinates, r_xy = s @ [a1; a2].
+        self._frac = np.linalg.solve(np.array(mol.cell)[:2, :2].T, com_xy.T).T
+        self._wall = build_wall(mol, self.parameters.get("wall"))
+
     def _layer(self, x):
         a1 = np.array([x[0], x[1], 0.0])
         a2 = np.array([x[2], x[3], 0.0])
-        atoms = Atoms(self._symbols, positions=self._rel + [0.0, 0.0, x[4]],
+        cell2 = np.array([[x[0], x[1]], [x[2], x[3]]])
+        centres = np.column_stack([self._frac @ cell2, x[4:]])
+        atoms = Atoms(self._symbols, positions=self._rel + centres[self._index],
                       cell=[a1, a2, [0.0, 0.0, self.z_cell_length]], pbc=True)
         return atoms
 
@@ -281,80 +310,88 @@ class WallRelaxation:
         grad_cell = np.linalg.solve(cell.T, virial.T)
 
         wall_energy = self._wall.get_potential_energy(atoms)
-        wall_forces = self._wall.get_forces(atoms)
-        # Rigid shift in z: the MACE net force vanishes, only the wall pushes.
-        grad_h = -(forces[:, 2].sum() + wall_forces[:, 2].sum())
-
-        grad = np.array([grad_cell[0, 0], grad_cell[0, 1],
-                         grad_cell[1, 0], grad_cell[1, 1], grad_h])
+        total_forces = forces + self._wall.get_forces(atoms)
+        # Rigid translation of each molecule: minus the net force on it.
+        net = np.zeros((self._n_mol, 3))
+        np.add.at(net, self._index, total_forces)
+        # The COMs move with the cell (fixed fractional coordinates):
+        # dE/dcell[j, a] += sum_k s_kj * (-net_k[a]).
+        grad_cell2 = grad_cell[:2, :2] - self._frac.T @ net[:, :2]
+        grad = np.concatenate([grad_cell2.ravel(), -net[:, 2]])
         self._last = {"energy_ml": energy_ml, "energy_wall": wall_energy}
         return energy_ml + wall_energy, grad
 
-    def relax(self, molecule_with_cell):
-        """Relax a rigid molecule with a 2D cell above the wall.
+    def relax(self, molecule_with_cell, molecule_sizes=None):
+        """Relax rigid molecules with a 2D cell above the wall.
 
-        :param molecule_with_cell: ASE Atoms holding one molecule whose cell
-            rows 0 and 1 are the initial in-plane lattice vectors.
+        :param molecule_with_cell: ASE Atoms holding the molecules of one cell,
+            whose cell rows 0 and 1 are the initial in-plane lattice vectors.
+        :param molecule_sizes: number of atoms of each molecule, in order. If
+            omitted, all atoms form one rigid body.
         :returns: (relaxed Atoms, info dict). In the returned Atoms the wall is
-            the plane z = 0 and the molecule's COM sits at the relaxed height.
+            the plane z = 0 and each molecule's COM sits at its relaxed height.
         """
         mol = molecule_with_cell.copy()
         mol.set_constraint()
         mol.calc = None
-        self._symbols = mol.get_chemical_symbols()
-        com = mol.get_center_of_mass()
-        self._rel = mol.positions - com
-        self._wall = build_wall(mol, self.parameters.get("wall"))
+        self._setup(mol, molecule_sizes)
 
-        h_min = -self._rel[:, 2].min() + self.min_clearance
-        h0 = self.initial_height
-        if h0 is None:
-            # Start the lowest atom near the minimum of the carbon wall well.
-            h0 = -self._rel[:, 2].min() + 0.86 * max(self._wall.sigma.values())
-        h0 = max(float(h0), h_min)
+        h_min = np.array([-self._rel[self._index == k, 2].min() + self.min_clearance
+                          for k in range(self._n_mol)])
+        com_z = np.array([mol[self._index == k].get_center_of_mass()[2] for k in range(self._n_mol)])
+        if self.initial_height is None:
+            # Keep the sampled relative heights (clash-free from the unit cell finder) and
+            # shift the layer so its lowest atom starts near the carbon wall minimum.
+            h0 = com_z - mol.positions[:, 2].min() + 0.86 * max(self._wall.sigma.values())
+        else:
+            # initial_height is the layer COM height; keep the sampled relative heights.
+            h0 = com_z - mol.get_center_of_mass()[2] + float(self.initial_height)
+        h0 = np.maximum(h0, h_min)
 
         cell = np.array(molecule_with_cell.cell)
-        x0 = np.array([cell[0, 0], cell[0, 1], cell[1, 0], cell[1, 1], h0])
+        x0 = np.concatenate([[cell[0, 0], cell[0, 1], cell[1, 0], cell[1, 1]], h0])
         e0, _ = self._evaluate(x0)
-
-        history = []
-
-        def fun(x):
-            e, g = self._evaluate(x)
-            history.append(e)
-            return e, g
 
         # L-BFGS-B (scipy): R. H. Byrd, P. Lu, J. Nocedal and C. Zhu, SIAM J. Sci.
         # Comput. 16, 1190 (1995); C. Zhu et al., ACM Trans. Math. Softw. 23, 550 (1997).
-        bounds = [(None, None)] * 4 + [(h_min, None)]
-        result = minimize(fun, x0, jac=True, method="L-BFGS-B", bounds=bounds,
+        bounds = [(None, None)] * 4 + [(h, None) for h in h_min]
+        result = minimize(self._evaluate, x0, jac=True, method="L-BFGS-B", bounds=bounds,
                           options={"maxiter": self.steps, "gtol": self.fmax,
                                    "ftol": 1e-12, "maxcor": 20})
         x = result.x
         e_final, g_final = self._evaluate(x)
         a1, a2 = reduce_2d(x[:2], x[2:4])
-        relaxed = self._layer(np.concatenate([a1[:2], a2[:2], [x[4]]]))
+        # Same lattice, shorter basis: keep the atoms where they are.
+        relaxed = self._layer(x)
+        relaxed.set_cell([[a1[0], a1[1], 0.0], [a2[0], a2[1], 0.0],
+                          [0.0, 0.0, self.z_cell_length]])
         relaxed.info.update(molecule_with_cell.info)
 
+        heights = x[4:]
         a, b = np.linalg.norm(a1), np.linalg.norm(a2)
         info = {
             "wall_relaxed": True,
             "wall_converged": bool(np.abs(g_final).max() <= self.fmax),
             "wall_steps": int(result.nit),
+            "wall_n_molecules": int(self._n_mol),
             "wall_energy_initial": float(e0),
             "wall_energy": float(e_final),
             "wall_energy_ml": float(self._last["energy_ml"]),
             "wall_energy_wall": float(self._last["energy_wall"]),
-            "wall_height": float(x[4]),
+            # COM height of the whole layer; per-molecule heights below.
+            "wall_height": float(heights @ self._masses / self._masses.sum()),
             "wall_a": float(a),
             "wall_b": float(b),
             "wall_gamma": float(np.degrees(np.arccos(np.clip(a1 @ a2 / (a * b), -1, 1)))),
             "wall_area": float(abs(a1[0] * a2[1] - a1[1] * a2[0])),
             "wall_max_gradient": float(np.abs(g_final).max()),
         }
+        for k, h in enumerate(heights):
+            info[f"wall_height_m{k}"] = float(h)
         print(
             f"Wall relaxation: E {e0:.4f} -> {e_final:.4f} eV per cell in {result.nit} steps; "
             f"a {a:.3f} A, b {b:.3f} A, gamma {info['wall_gamma']:.2f} deg, "
-            f"COM height {x[4]:.3f} A, converged {info['wall_converged']}"
+            f"COM heights {np.array2string(heights, precision=3)} A, "
+            f"converged {info['wall_converged']}"
         )
         return relaxed, info

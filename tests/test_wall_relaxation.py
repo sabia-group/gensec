@@ -69,10 +69,9 @@ def test_per_element_overrides_are_unscaled():
 def test_analytic_gradient_matches_finite_differences():
     mol = flat_benzene()
     mol.rotate(20, "x")
+    mol.cell = [[7.0, 0.5, 0.0], [1.0, 6.5, 0.0], [0.0, 0.0, 40.0]]
     relax = WallRelaxation({"z_cell_length": 40}, calculator=toy_calculator())
-    relax._symbols = mol.get_chemical_symbols()
-    relax._rel = mol.positions - mol.get_center_of_mass()
-    relax._wall = build_wall(mol)
+    relax._setup(mol)
     x = np.array([7.0, 0.5, 1.0, 6.5, 3.6])
     _, grad = relax._evaluate(x)
     fd = [(relax._evaluate(x + d)[0] - relax._evaluate(x - d)[0]) / 2e-5 for d in np.eye(5) * 1e-5]
@@ -164,8 +163,8 @@ def test_generation_uses_relaxed_cell_before_supercell_finder(tmp_path, monkeypa
         def __init__(self, params):
             super().__init__(params, calculator=toy_calculator())
 
-        def relax(self, molecule_with_cell):
-            relaxed, info = super().relax(molecule_with_cell)
+        def relax(self, molecule_with_cell, molecule_sizes=None):
+            relaxed, info = super().relax(molecule_with_cell, molecule_sizes)
             captured["cell"] = np.array(relaxed.cell)
             return relaxed, info
 
@@ -240,3 +239,56 @@ def test_default_wall_parameters_cover_h_to_lr():
         assert eps > 0 and 2.0 < sigma < 5.0
     with pytest.raises(KeyError):
         default_wall_parameters("Rf")
+
+
+def two_molecule_cell():
+    first = flat_benzene()
+    second = flat_benzene()
+    second.rotate(70, "x")
+    second.rotate(40, "z")
+    second.translate([4.5, 3.0, 1.5])
+    layer = first + second
+    layer.cell = [[10.0, 0.0, 0.0], [1.5, 8.5, 0.0], [0.0, 0.0, 40.0]]
+    layer.pbc = True
+    return layer
+
+
+def test_two_molecule_gradient_matches_finite_differences():
+    layer = two_molecule_cell()
+    relax = WallRelaxation({"z_cell_length": 40}, calculator=toy_calculator())
+    relax._setup(layer, [12, 12])
+    x = np.array([10.2, 0.3, 1.2, 8.8, 3.6, 4.5])
+    _, grad = relax._evaluate(x)
+    fd = [(relax._evaluate(x + d)[0] - relax._evaluate(x - d)[0]) / 2e-5 for d in np.eye(6) * 1e-5]
+    np.testing.assert_allclose(grad, fd, atol=1e-6)
+
+
+def test_two_molecules_get_own_heights_and_keep_fractional_positions():
+    layer = two_molecule_cell()
+    relaxed, info = WallRelaxation({"z_cell_length": 40, "fmax": 1e-4},
+                                   calculator=toy_calculator()).relax(layer, [12, 12])
+    assert info["wall_converged"] and info["wall_n_molecules"] == 2
+    for k, part in enumerate((slice(0, 12), slice(12, 24))):
+        before, after = layer[part], relaxed[part]
+        # Rigid with fixed orientation.
+        np.testing.assert_allclose(after.positions - after.get_center_of_mass(),
+                                   before.positions - before.get_center_of_mass(), atol=1e-10)
+        assert after.get_center_of_mass()[2] == pytest.approx(info[f"wall_height_m{k}"])
+    # The tilted molecule sits higher than the flat one.
+    assert info["wall_height_m1"] > info["wall_height_m0"] + 0.5
+    assert info["wall_area"] == pytest.approx(abs(np.linalg.det(relaxed.cell[:2, :2])))
+
+
+def test_in_plane_positions_scale_with_the_cell():
+    layer = two_molecule_cell()
+    relax = WallRelaxation({"z_cell_length": 40}, calculator=toy_calculator())
+    relax._setup(layer, [12, 12])
+    cell = np.array(layer.cell)[:2, :2]
+    strained = np.array([[1.1, 0.05], [0.0, 0.9]]) @ cell.T
+    strained = strained.T
+    atoms = relax._layer(np.concatenate([strained.ravel(), [3.5, 4.0]]))
+    for part in (slice(0, 12), slice(12, 24)):
+        com_before = layer[part].get_center_of_mass()[:2]
+        com_after = atoms[part].get_center_of_mass()[:2]
+        np.testing.assert_allclose(np.linalg.solve(strained.T, com_after),
+                                   np.linalg.solve(cell.T, com_before), atol=1e-10)
