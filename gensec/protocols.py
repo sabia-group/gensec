@@ -192,6 +192,13 @@ class Protocol:
                                 # featureless vdW wall before matching it to the substrate.
                                 try:
                                     oriented_mol_with_cell, wall_info = wall_relaxation.relax(oriented_mol_with_cell)
+                                    if contact_mode:
+                                        # Sample the gap around the relaxed one; the wall plane is the top substrate layer.
+                                        relaxed_gap = float(oriented_mol_with_cell.positions[:, 2].min())
+                                        z_gap_target = relaxed_gap + uniform(z_contact["min_offset"], z_contact["max_offset"])
+                                        wall_info["wall_gap"] = relaxed_gap
+                                        if z_gap_target <= 0:
+                                            raise ValueError(f"Sampled z-gap {z_gap_target:.3f} A is not positive.")
                                 except Exception as error:
                                     print(f"Wall relaxation failed: {type(error).__name__}: {error}")
                                     is_good = False

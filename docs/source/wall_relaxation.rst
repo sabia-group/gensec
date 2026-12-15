@@ -22,8 +22,13 @@ finder:
    adds an analytic per-atom term.
 #. The relaxed cell (Gauss-reduced) is passed to the supercell finder. The
    wall plane is identified with the topmost substrate atomic layer, so the
-   relaxed COM height is kept in the generated structure (unless ``z_contact``
-   is active, which resamples the gap afterwards).
+   relaxed COM height is kept in the generated structure.
+
+If ``configuration.coms.z_contact`` is also active, the gap is sampled around
+the relaxed one instead: the target gap (lowest film atom minus top substrate
+atom) is the relaxed gap plus a uniform offset in
+[``min_offset``, ``max_offset``] (defaults -0.5 and 0.5 angstrom). The relaxed
+gap is stored as ``wall_gap`` and the sampled one as ``z_gap``.
 
 Accepted database rows store ``wall_height``, ``wall_a``, ``wall_b``,
 ``wall_gamma``, ``wall_area``, the energies ``wall_energy`` (total per
