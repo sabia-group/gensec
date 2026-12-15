@@ -41,7 +41,7 @@ The wall
 For an atom of element *i* at height *z*,
 ``E_i(z) = eps_i [ (2/15)(sigma_i/z)^9 - (sigma_i/z)^3 ]`` with
 ``eps_i = (2 pi / 3) rho eps_iC sigma_iC^3``. Pair parameters are
-Lorentz-Berthelot mixed from UFF (adsorbate) and Steele graphitic carbon
+Lorentz-Berthelot mixed from UFF (adsorbate, all elements H-Lr) and Steele graphitic carbon
 (28 K, 3.40 angstrom), with the graphite density. Two global factors,
 ``epsilon_scale = 1.832`` and ``sigma_scale = 1.168``, are calibrated so that
 flat benzene binds by 0.50 eV at a COM height of 3.35 angstrom (benzene on

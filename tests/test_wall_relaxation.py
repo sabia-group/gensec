@@ -229,3 +229,14 @@ def test_z_contact_offsets_are_validated(tmp_path, monkeypatch):
     p["configuration"]["coms"]["z_contact"] = {"activate": True}
     checked = Check_input(p)["configuration"]["coms"]["z_contact"]
     assert (checked["min_offset"], checked["max_offset"]) == (-0.5, 0.5)
+
+
+def test_default_wall_parameters_cover_h_to_lr():
+    from ase.data import chemical_symbols
+    from gensec.wall_relaxation import default_wall_parameters
+
+    for symbol in chemical_symbols[1:104]:
+        eps, sigma = default_wall_parameters(symbol)
+        assert eps > 0 and 2.0 < sigma < 5.0
+    with pytest.raises(KeyError):
+        default_wall_parameters("Rf")
