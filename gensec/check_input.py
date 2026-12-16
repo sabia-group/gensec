@@ -15,6 +15,58 @@ def _is_active(value):
     return bool(value)
 
 
+def _check_random_lattice(unit_cell_finder):
+    """Fill defaults for unit_cell_finder.random_lattice and validate it."""
+    random_lattice = unit_cell_finder.setdefault("random_lattice", {"activate": False})
+    if not isinstance(random_lattice, dict):
+        raise ValueError("unit_cell_finder.random_lattice must be an object.")
+    random_lattice.setdefault("activate", False)
+    if not _is_active(random_lattice.get("activate", False)):
+        return
+    unknown = set(random_lattice) - {"activate", "area_factor", "random_first_direction", "max_tries"}
+    if unknown:
+        raise ValueError(f"Unknown random_lattice settings: {sorted(unknown)}.")
+    area_factor = random_lattice.setdefault("area_factor", [1.0, 1.3])
+    if (not isinstance(area_factor, (list, tuple)) or len(area_factor) != 2
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in area_factor)
+            or area_factor[0] < 1.0 or area_factor[1] < area_factor[0]):
+        raise ValueError("unit_cell_finder.random_lattice.area_factor must be [min, max] with 1 <= min <= max.")
+    random_lattice.setdefault("random_first_direction", True)
+    max_tries = random_lattice.setdefault("max_tries", 50)
+    if isinstance(max_tries, bool) or not isinstance(max_tries, int) or max_tries < 1:
+        raise ValueError("unit_cell_finder.random_lattice.max_tries must be a positive integer.")
+
+
+def _check_duplicates(parameters):
+    """Fill defaults for the duplicates block and validate it."""
+    duplicates = parameters.setdefault("duplicates", {"activate": False})
+    if not isinstance(duplicates, dict):
+        raise ValueError("duplicates must be an object.")
+    duplicates.setdefault("activate", False)
+    if not _is_active(duplicates.get("activate", False)):
+        return
+    allowed = {"activate", "model", "device", "distance_threshold", "energy_threshold",
+               "check_generated", "cluster_relaxed"}
+    unknown = set(duplicates) - allowed
+    if unknown:
+        raise ValueError(f"Unknown duplicates settings: {sorted(unknown)}.")
+    duplicates.setdefault("model", "mace_mp:small")
+    duplicates.setdefault("device", "cpu")
+    duplicates.setdefault("distance_threshold", 1e-3)
+    duplicates.setdefault("energy_threshold", 1e-4)
+    duplicates.setdefault("check_generated", True)
+    duplicates.setdefault("cluster_relaxed", True)
+    if not isinstance(duplicates["model"], str) or not duplicates["model"]:
+        raise ValueError("duplicates.model must be a non-empty string.")
+    for key in ("distance_threshold", "energy_threshold"):
+        value = duplicates[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value < 0:
+            raise ValueError(f"duplicates.{key} must be a finite non-negative number.")
+    if (duplicates["model"] == "calculator" and duplicates["check_generated"]
+            and not _is_active(parameters["configuration"].get("check_forces", {}).get("activate", False))):
+        raise ValueError("duplicates.model 'calculator' with check_generated needs configuration.check_forces active.")
+
+
 def Check_input(parameters):
     '''
     Purposes:  
@@ -203,6 +255,9 @@ def Check_input(parameters):
                 if "max_iterations" not in parameters["unit_cell_finder"]["adaptive"]:
                     parameters["unit_cell_finder"]["adaptive"]["max_iterations"] = 10
         
+        if parameters["supercell_finder"]["unit_cell_method"] == "find":
+            _check_random_lattice(parameters["unit_cell_finder"])
+
         if "max_area_diff" not in parameters["supercell_finder"]:
             parameters["supercell_finder"]["max_area_diff"] = 0.1
         if "z_cell_length" not in parameters["supercell_finder"]:
@@ -291,6 +346,8 @@ def Check_input(parameters):
             if z_contact["max_offset"] < z_contact["min_offset"]:
                 raise ValueError("z_contact.max_offset must be at least min_offset.")
             print("wall_relaxation and z_contact are both active: z_contact samples offsets around the relaxed gap.")
+
+    _check_duplicates(parameters)
 
     if "trials" not in parameters:
         parameters["trials"] = 1000

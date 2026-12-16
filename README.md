@@ -48,6 +48,12 @@ Optional dependencies (only needed for FPS/descriptor-based selection workflows)
 pip install featomic metatensor scikit-matter
 ```
 
+Optional dependency for duplicate removal with MACE descriptors (`duplicates` block):
+
+```bash
+pip install mace-torch
+```
+
 ## Quick Start
 
 Run from the repository root.
