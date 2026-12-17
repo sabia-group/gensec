@@ -17,6 +17,7 @@ from ase.io.trajectory import Trajectory
 
 from gensec.unit_cell_finder import Unit_cell_finder, gen_base_sheet
 from gensec.contact_sampling import calculate_z_gap_shift
+from gensec.wall_relaxation import WallRelaxation
 
 # TODO: Add a permanent log containing at least all print outputs
 
@@ -135,6 +136,10 @@ class Protocol:
             if parameters["configuration"]["check_forces"]["activate"]:
                 calculator = Calculator(parameters)
 
+            wall_relaxation = None
+            if _is_active_config(parameters.get("wall_relaxation", {}).get("activate", False)):
+                wall_relaxation = WallRelaxation(parameters["wall_relaxation"])
+
             if "definite" in parameters["configuration"]:
                 definite = parameters["configuration"]["definite"]["activate"]
             else:
@@ -161,6 +166,16 @@ class Protocol:
                     )
                     molecule.translate([0, 0, provisional_shift])
                     conf["m0c2"] = molecule.get_center_of_mass()[2]
+                elif wall_relaxation is not None:
+                    # The wall relaxation sets the height later. Lift the layer clear of the
+                    # substrate so the pre-check below only rejects clashes within the layer,
+                    # not orientations that would clash at the sampled COM height.
+                    substrate_top = fixed_frame_sheet.fixed_frame.positions[:, 2].max()
+                    lowest = min(m.positions[:, 2].min() for m in structure.molecules)
+                    lift = substrate_top - lowest + structure.clashes_with_fixed_frame + 1.0
+                    if lift > 0:
+                        for m in structure.molecules:
+                            m.translate([0, 0, lift])
                 if parameters["supercell_finder"]["activate"] and parameters["supercell_finder"]["unit_cell_method"] == "find":
                     oriented_mol = structure.atoms_object()
 
@@ -181,12 +196,30 @@ class Protocol:
                     if not in_db:
                         if parameters["supercell_finder"]["activate"] and parameters["supercell_finder"]["unit_cell_method"] == "find":
                             oriented_mol_with_cell, _, _ = Unit_cell_finder(oriented_mol, parameters = parameters)
-                            supercell_finder.set_unit_cell('find', oriented_mol_with_cell)    # TODO: Input parameters (dont restrict to standard ones in definition of the function) and add all to check input
-                            try:
-                                supercell_finder.run()
-                            except Exception as error:
-                                print(f"Supercell finder failed: {type(error).__name__}: {error}")
-                                is_good = False
+                            wall_info = {}
+                            if wall_relaxation is not None:
+                                # Relax the in-plane lattice and COM height of the rigid layer on a
+                                # featureless vdW wall before matching it to the substrate.
+                                try:
+                                    oriented_mol_with_cell, wall_info = wall_relaxation.relax(
+                                        oriented_mol_with_cell, [len(m) for m in structure.molecules])
+                                    if contact_mode:
+                                        # Sample the gap around the relaxed one; the wall plane is the top substrate layer.
+                                        relaxed_gap = float(oriented_mol_with_cell.positions[:, 2].min())
+                                        z_gap_target = relaxed_gap + uniform(z_contact["min_offset"], z_contact["max_offset"])
+                                        wall_info["wall_gap"] = relaxed_gap
+                                        if z_gap_target <= 0:
+                                            raise ValueError(f"Sampled z-gap {z_gap_target:.3f} A is not positive.")
+                                except Exception as error:
+                                    print(f"Wall relaxation failed: {type(error).__name__}: {error}")
+                                    is_good = False
+                            if is_good:
+                                supercell_finder.set_unit_cell('find', oriented_mol_with_cell)    # TODO: Input parameters (dont restrict to standard ones in definition of the function) and add all to check input
+                                try:
+                                    supercell_finder.run()
+                                except Exception as error:
+                                    print(f"Supercell finder failed: {type(error).__name__}: {error}")
+                                    is_good = False
                             if is_good and contact_mode:
                                 shift = calculate_z_gap_shift(
                                     supercell_finder.F_atoms, supercell_finder.S_atoms, z_gap_target
@@ -205,6 +238,7 @@ class Protocol:
                                 )
                             if is_good:
                                 conf = structure.get_configuration(supercell_finder.F_atoms)
+                                conf.update(wall_info)
                                 if contact_mode:
                                     conf["z_gap_target"] = z_gap_target
                                     conf["z_gap"] = z_gap
