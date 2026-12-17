@@ -219,7 +219,7 @@ class Protocol:
                             oriented_mol_with_cell, _, _ = Unit_cell_finder(oriented_mol, parameters = parameters)
                             # Plane-group cells hold several copies of the molecule; record the group.
                             cell_info = {key: oriented_mol_with_cell.info[key]
-                                         for key in ("plane_group", "n_molecules_cell")
+                                         for key in ("plane_group", "n_molecules_cell", "special_position")
                                          if key in oriented_mol_with_cell.info}
                             wall_info = {}
                             if wall_relaxation is not None:

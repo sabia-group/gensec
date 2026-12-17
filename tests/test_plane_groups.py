@@ -130,3 +130,67 @@ def test_check_plane_groups_defaults_and_validation():
     replicas["number_of_replicas"] = 2
     with pytest.raises(ValueError, match="number_of_replicas"):
         _check_plane_groups(replicas)
+
+
+# --- special positions -------------------------------------------------------
+
+from gensec.plane_groups import molecule_symmetry, orient_for_site, site_stabilizer, _maps_onto_itself, _cartesian_operation
+
+
+@pytest.mark.parametrize("name, axes, mirrors", [
+    ("C6H6", {2: 7, 3: 1, 4: 0, 6: 1}, 7),
+    ("C2H4", {2: 3, 3: 0, 4: 0, 6: 0}, 3),
+    ("NH3", {2: 0, 3: 1, 4: 0, 6: 0}, 3),
+    ("CH3CH2OH", {2: 0, 3: 0, 4: 0, 6: 0}, 1),
+])
+def test_molecule_symmetry_finds_point_group_elements(name, axes, mirrors):
+    mol = molecule(name)
+    mol.rotate(37, "x")
+    mol.rotate(11, "y")
+    sym = molecule_symmetry(mol)
+    assert {n: len(v) for n, v in sym["axes"].items()} == axes
+    assert len(sym["mirrors"]) == mirrors
+
+
+@pytest.mark.parametrize("group, site", [("p6mm", (0.0, 0.0)), ("p2mm", (0.5, 0.0)), ("pm", (0.0, 0.3)),
+                                         ("p3", (1 / 3, 2 / 3)), ("p2", (0.5, 0.5))])
+def test_orient_for_site_makes_molecule_invariant(group, site):
+    mol = molecule("C6H6")
+    mol.rotate(40, "x")
+    a, b = {"p6mm": ([1, 0], [-0.5, np.sqrt(3) / 2]), "p3": ([1, 0], [-0.5, np.sqrt(3) / 2])}.get(
+        group, ([1, 0], [0, 1.3]))
+    a, b = np.array(a, float), np.array(b, float)
+    ops = site_stabilizer(group, np.array(site))
+    assert len(ops) > 1
+    oriented = orient_for_site(mol, ops, a, b, np.random.default_rng(0))
+    assert oriented is not None
+    rel = oriented.positions - oriented.get_center_of_mass()
+    for W, _ in ops:
+        assert _maps_onto_itself(rel, oriented.numbers, _cartesian_operation(W, a, b), 0.1)
+
+
+def test_orient_for_site_refuses_missing_symmetry():
+    mol = molecule("CH3CH2OH")  # only one mirror plane
+    ops = site_stabilizer("p2", np.array([0.0, 0.0]))
+    assert orient_for_site(mol, ops, np.array([1.0, 0]), np.array([0, 1.0]), np.random.default_rng(0)) is None
+
+
+@pytest.mark.parametrize("group", ["pm", "p2mm", "c2mm", "p4mm", "p3m1", "p31m", "p6mm"])
+def test_special_positions_make_mirror_groups_dense(group):
+    mol = molecule("C6H6")
+    mol.rotate(30, "x")
+    rng = np.random.default_rng(3)
+    layer, info = plane_group_cell(mol, groups=[group], chiral=False, special_positions=True,
+                                   special_probability=1.0, max_tries=100, rng=rng)
+    assert info["special_position"]
+    assert layer_is_clash_free(layer, len(mol))
+    assert info["n_molecules_cell"] < len(group_operations(group))
+    assert len(layer) == info["n_molecules_cell"] * len(mol)
+
+
+def test_special_positions_option_validation():
+    params = _params(special_positions=True)
+    _check_plane_groups(params)
+    assert params["unit_cell_finder"]["plane_groups"]["special_probability"] == 0.5
+    with pytest.raises(ValueError, match="special_probability"):
+        _check_plane_groups(_params(special_positions=True, special_probability=2))

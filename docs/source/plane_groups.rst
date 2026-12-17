@@ -21,7 +21,10 @@ structure generators such as MAGUS.
          "area_factor": [1.0, 1.3],
          "ratio_range": 2.0,
          "max_area_ratio": 1.5,
-         "max_tries": 100
+         "max_tries": 100,
+         "special_positions": false,
+         "special_probability": 0.5,
+         "symmetry_tolerance": 0.1
        }
      }
    }
@@ -66,28 +69,53 @@ with its mirror image after aligning principal axes and matching atoms of the
 same element, and calls it chiral if no match is within 0.1 Å. Use
 ``"achiral"`` deliberately for a racemic layer of a chiral molecule.
 
-Current limits
---------------
+Special positions (optional)
+----------------------------
 
-Molecules are placed on general positions only. In groups with mirror lines
-(pm, cm, p2mm, p2mg, c2mm, p4mm, p3m1, p31m, p6mm), dense layers normally need
-the molecule to sit on the mirror, which a general position never does. These
-groups are therefore rarely accepted. Placing molecules with the right
-symmetry on special positions is planned.
+By default molecules sit on general positions. In groups with mirror lines
+(pm, cm, p2mm, p2mg, c2mm, p4mm, p3m1, p31m, p6mm) a dense layer usually needs
+the molecule to sit on a mirror or rotation axis, which a general position
+never does, so these groups are then rarely accepted. With
+``special_positions: true`` the finder may instead put the molecule on a site
+whose symmetry the molecule itself has:
+
+1. The molecule's own symmetry is found once: rotation axes of order 2, 3, 4
+   and 6 and mirror planes, within ``symmetry_tolerance`` (Å, atoms matched by
+   element). Benzene has a 6-fold axis and 7 mirrors, for example; ethanol
+   only a mirror; a molecule with no symmetry has none, and then the option
+   changes nothing.
+2. For each draw, with probability ``special_probability``, a special site of
+   the drawn group is tried: a mirror line, a 2-, 3-, 4- or 6-fold axis, or a
+   point where several meet. Only sites whose operations the molecule can
+   match are used. The molecule is turned so that its own axis lies along the
+   surface normal and its mirror plane along the site's mirror line; the
+   in-plane angle around the remaining freedom is random.
+3. The group then makes fewer copies (copies that land on the same molecule
+   are merged), and the cell is shrunk and checked as above.
+
+If no special site fits, the draw falls back to a general position. The
+structures record ``special_position`` (true or false). The option is off by
+default, since larger or less symmetric molecules usually have no symmetry to
+use. It is aimed at flat aromatic molecules and other small symmetric ones.
 
 Python reference
 ----------------
 
-.. py:function:: gensec.plane_groups.plane_group_cell(mol, groups="all", weights=None, chiral=None, area_factor=(1.0, 1.3), min_angle=np.radians(20), max_angle=np.pi/2, ratio_range=2.0, max_tries=50, z_cell_length=100.0, vdw_array=vdw_radii, max_area_ratio=1.5, reference_area=None, rng=None)
+.. py:function:: gensec.plane_groups.plane_group_cell(mol, groups="all", weights=None, chiral=None, area_factor=(1.0, 1.3), min_angle=np.radians(20), max_angle=np.pi/2, ratio_range=2.0, max_tries=50, z_cell_length=100.0, vdw_array=vdw_radii, max_area_ratio=1.5, reference_area=None, special_positions=False, special_probability=0.5, symmetry_tolerance=0.1, rng=None)
 
    Draw a random symmetric layer cell. Returns ``(layer, info)`` with
    ``info`` holding ``plane_group``, ``n_molecules_cell``, ``area_factor`` and
-   ``area_per_molecule_ratio``. Raises ``ValueError`` if no cell is found.
+   ``area_per_molecule_ratio`` and ``special_position``. Raises ``ValueError`` if no cell is found.
 
 .. py:function:: gensec.plane_groups.group_operations(name)
 
    The group's operations as ``(W, t)`` pairs acting on fractional
    coordinates, including the centring translation for cm and c2mm.
+
+.. py:function:: gensec.plane_groups.molecule_symmetry(mol, tol=0.1)
+
+   The molecule's rotation axes (orders 2, 3, 4, 6) and mirror-plane normals,
+   as unit vectors.
 
 .. py:function:: gensec.plane_groups.is_chiral(mol, tol=0.1)
 

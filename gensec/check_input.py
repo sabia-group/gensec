@@ -49,7 +49,8 @@ def _check_plane_groups(parameters):
     if not _is_active(plane_groups.get("activate", False)):
         return
     allowed = {"activate", "groups", "weights", "chirality", "area_factor", "ratio_range",
-               "max_tries", "max_area_ratio"}
+               "max_tries", "max_area_ratio", "special_positions", "special_probability",
+               "symmetry_tolerance"}
     unknown = set(plane_groups) - allowed
     if unknown:
         raise ValueError(f"Unknown plane_groups settings: {sorted(unknown)}.")
@@ -79,6 +80,14 @@ def _check_plane_groups(parameters):
         value = plane_groups.setdefault(key, default)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value < low:
             raise ValueError(f"unit_cell_finder.plane_groups.{key} must be a number >= {low}.")
+    if not isinstance(plane_groups.setdefault("special_positions", False), bool):
+        raise ValueError("unit_cell_finder.plane_groups.special_positions must be true or false.")
+    probability = plane_groups.setdefault("special_probability", 0.5)
+    if isinstance(probability, bool) or not isinstance(probability, (int, float)) or not 0 <= probability <= 1:
+        raise ValueError("unit_cell_finder.plane_groups.special_probability must be between 0 and 1.")
+    tolerance = plane_groups.setdefault("symmetry_tolerance", 0.1)
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not tolerance > 0:
+        raise ValueError("unit_cell_finder.plane_groups.symmetry_tolerance must be a positive number.")
     max_tries = plane_groups.setdefault("max_tries", 100)
     if isinstance(max_tries, bool) or not isinstance(max_tries, int) or max_tries < 1:
         raise ValueError("unit_cell_finder.plane_groups.max_tries must be a positive integer.")

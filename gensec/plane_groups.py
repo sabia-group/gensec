@@ -264,6 +264,9 @@ def plane_group_cell(mol,
                      vdw_array=vdw_radii,
                      max_area_ratio=1.5,
                      reference_area=None,
+                     special_positions=False,
+                     special_probability=0.5,
+                     symmetry_tolerance=0.1,
                      rng=None):
     """Draw a random symmetric layer cell for one molecule.
 
@@ -277,10 +280,15 @@ def plane_group_cell(mol,
     uniform in area_factor, so the area is f times the tightest clash-free
     area of that drawn arrangement, and kept if it is still clash-free.
 
-    Molecules are placed on general positions only. In groups with mirror
-    lines (pm, cm, p2mm, p2mg, c2mm, p4mm, p3m1, p31m, p6mm) dense layers
-    usually need the molecule on the mirror, so for a molecule without that
-    symmetry in its sampled orientation these groups are rarely accepted.
+    By default molecules are placed on general positions. In groups with
+    mirror lines (pm, cm, p2mm, p2mg, c2mm, p4mm, p3m1, p31m, p6mm) dense
+    layers usually need the molecule on the mirror, so these groups are then
+    rarely accepted. With special_positions, each try instead puts the
+    molecule on a special position (a rotation point or a mirror line of the
+    group) with probability special_probability, turning the molecule so that
+    its own symmetry matches the site (see orient_for_site); this overrides
+    the sampled orientation except for the freedom the site leaves. If the
+    molecule lacks the symmetry, the try falls back to a general position.
 
     Args:
         mol (ase.Atoms): The oriented molecule.
@@ -295,14 +303,18 @@ def plane_group_cell(mol,
             as a multiple of reference_area.
         reference_area (float): Close-packed one-molecule area; computed with
             the default unit cell finder grid search if None.
+        special_positions (bool): Also try special positions.
+        special_probability (float): Chance per try of a special position.
+        symmetry_tolerance (float): Tolerance (A) for the molecule's symmetry.
         z_cell_length (float): Length of the third cell vector.
         vdw_array (np.ndarray): vdW radii indexed by atomic number.
         rng (np.random.Generator): Random number generator.
 
     Returns:
         (layer, info): layer is an ase.Atoms with Z molecules and the cell set;
-        info holds "plane_group", "n_molecules_cell", "area_factor" and
-        "area_per_molecule_ratio" (final area per molecule / reference_area).
+        info holds "plane_group", "n_molecules_cell", "area_factor",
+        "area_per_molecule_ratio" (final area per molecule / reference_area)
+        and "special_position" (True if the molecule sits on a special site).
 
     Raises:
         ValueError: If no clash-free layer is found in max_tries draws.
@@ -323,6 +335,8 @@ def plane_group_cell(mol,
         reference_area = find_optimal_second_vector(
             mol, dimer, s1, min_angle=min_angle, max_angle=max_angle, vdw_array=vdw_array)[3]
 
+    symmetry = molecule_symmetry(mol, symmetry_tolerance) if special_positions else None
+
     pos = mol.positions - mol.get_center_of_mass()
     extent = 2 * np.linalg.norm(pos[:, :2], axis=1).max() + 2 * vdw_array[mol.get_atomic_numbers()].max()
 
@@ -331,9 +345,18 @@ def plane_group_cell(mol,
         system = PLANE_GROUPS[group][0]
         a1, b1 = lattice_shape(system, rng, min_angle, max_angle, ratio_range)
         frac = rng.uniform(0.0, 1.0, size=2)
+        unit = mol
+        builder = build_layer
+        on_site = False
+        if special_positions and rng.uniform() < special_probability:
+            site = _special_site(group, rng)
+            if site is not None:
+                oriented = orient_for_site(mol, site[1], a1, b1, rng, symmetry, symmetry_tolerance)
+                if oriented is not None:
+                    unit, frac, builder, on_site = oriented, site[0], build_layer_from_site, True
 
         def free(scale):
-            return layer_is_clash_free(build_layer(mol, group, scale * a1, scale * b1, frac, z_cell_length),
+            return layer_is_clash_free(builder(unit, group, scale * a1, scale * b1, frac, z_cell_length),
                                        len(mol), vdw_array)
 
         hi = extent * 0.5
@@ -352,17 +375,237 @@ def plane_group_cell(mol,
                 lo = mid
             if hi - lo < 1e-3:
                 break
-        n_cell = len(group_operations(group))
+        n_cell = len(builder(unit, group, a1, b1, frac, z_cell_length)) // len(mol)
         tight_area = hi ** 2 * abs(a1[0] * b1[1] - a1[1] * b1[0])
         if tight_area / n_cell > max_area_ratio * reference_area:
             continue
         f = rng.uniform(f_min, f_max)
         scale = hi * np.sqrt(f)
-        layer = build_layer(mol, group, scale * a1, scale * b1, frac, z_cell_length)
+        layer = builder(unit, group, scale * a1, scale * b1, frac, z_cell_length)
         if layer_is_clash_free(layer, len(mol), vdw_array):
             info = {"plane_group": group, "n_molecules_cell": n_cell, "area_factor": float(f),
-                    "area_per_molecule_ratio": float(f * tight_area / n_cell / reference_area)}
+                    "area_per_molecule_ratio": float(f * tight_area / n_cell / reference_area),
+                    "special_position": on_site}
             layer.info.update(info)
             return layer, info
 
     raise ValueError(f"No clash-free plane-group layer found in {max_tries} tries.")
+
+
+# ---------------------------------------------------------------------------
+# Special positions
+# ---------------------------------------------------------------------------
+
+def _unit(v):
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-8 else None
+
+
+def _maps_onto_itself(rel, numbers, R, tol):
+    """True if R maps the molecule (COM-centred positions) onto itself."""
+    from scipy.spatial import cKDTree
+
+    moved = rel @ R.T
+    for z in np.unique(numbers):
+        m = numbers == z
+        dist, _ = cKDTree(rel[m]).query(moved[m])
+        if dist.max() > tol:
+            return False
+    return True
+
+
+def _rotation(axis, angle):
+    """Rotation matrix about a unit axis (Rodrigues)."""
+    axis = np.asarray(axis, dtype=float)
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * K @ K
+
+
+def _mirror(normal):
+    normal = np.asarray(normal, dtype=float)
+    return np.eye(3) - 2 * np.outer(normal, normal)
+
+
+def molecule_symmetry(mol, tol=0.1):
+    """Find the rotation axes and mirror planes of a rigid molecule.
+
+    Candidate directions are the principal axes, the directions from the
+    centre of mass to each atom and to the midpoint of each pair of atoms of
+    the same element, and the difference vectors of such pairs. A candidate
+    is kept when the operation maps every atom to within tol (A) of an atom of
+    the same element.
+
+    Returns:
+        dict with "axes": {n: [unit vectors]} for proper rotations by 360/n
+        degrees (n = 2, 3, 4, 6), and "mirrors": [unit normals].
+    """
+    numbers = mol.get_atomic_numbers()
+    rel = mol.positions - mol.get_center_of_mass()
+    _, evecs = np.linalg.eigh(np.einsum("i,ij,ik->jk", mol.get_masses(), rel, rel))
+    candidates = [evecs[:, k] for k in range(3)]
+    candidates += [rel[i] for i in range(len(mol))]
+    for z in np.unique(numbers):
+        idx = np.flatnonzero(numbers == z)
+        for p in range(len(idx)):
+            for q in range(p + 1, len(idx)):
+                i, j = idx[p], idx[q]
+                candidates.append(rel[i] + rel[j])
+                candidates.append(rel[i] - rel[j])
+    directions = []
+    for c in candidates:
+        u = _unit(c)
+        if u is None:
+            continue
+        if all(abs(u @ d) < 0.9995 for d in directions):
+            directions.append(u)
+
+    axes = {n: [] for n in (2, 3, 4, 6)}
+    mirrors = []
+    for u in directions:
+        for n in (2, 3, 4, 6):
+            if _maps_onto_itself(rel, numbers, _rotation(u, 2 * np.pi / n), tol):
+                axes[n].append(u)
+        if _maps_onto_itself(rel, numbers, _mirror(u), tol):
+            mirrors.append(u)
+    return {"axes": axes, "mirrors": mirrors}
+
+
+def _fixed_points(W, t, rng):
+    """A random fractional point fixed by x -> W x + t (mod 1), or None.
+
+    Rotations fix isolated points, mirrors fix lines (a random point on the
+    line is returned), glides fix nothing.
+    """
+    A = W - np.eye(2)
+    options = []
+    for n1 in (-1, 0, 1):
+        for n2 in (-1, 0, 1):
+            rhs = -(t + np.array([n1, n2]))
+            x, *_ = np.linalg.lstsq(A, rhs, rcond=None)
+            if np.allclose(A @ x, rhs, atol=1e-8):
+                options.append(x)
+    if not options:
+        return None
+    x = options[rng.integers(len(options))]
+    if np.linalg.matrix_rank(A) == 1:
+        # mirror: add a random step along the line
+        _, _, vt = np.linalg.svd(A)
+        x = x + rng.uniform(-1.0, 1.0) * vt[-1] * 3.0
+    return x % 1.0
+
+
+def _same_frac(x, y, tol=1e-6):
+    d = (np.asarray(x) - np.asarray(y) + 0.5) % 1.0 - 0.5
+    return np.all(np.abs(d) < tol)
+
+
+def site_stabilizer(group, x):
+    """Operations of the group that leave the fractional point x in place."""
+    return [(W, t) for W, t in group_operations(group) if _same_frac(W @ x + t, x)]
+
+
+def orient_for_site(mol, site_ops, a, b, rng, symmetry=None, tol=0.1):
+    """Turn mol so that it is invariant under the site operations.
+
+    Args:
+        mol (ase.Atoms): The molecule.
+        site_ops: Stabilizer operations (W, t) of the site.
+        a, b: In-plane lattice vectors (any scale).
+        symmetry: Result of molecule_symmetry (computed if None).
+
+    Returns:
+        A rotated copy of mol (COM unchanged), or None if the molecule does
+        not have the symmetry the site needs.
+
+    The site's rotations act about the surface normal (z), and its mirrors
+    are vertical planes. An n-fold site needs an n-fold molecular axis turned
+    along z, with a free rotation about z when the site has no mirror. A
+    mirror site needs a molecular mirror plane turned to the site's plane,
+    with a free rotation about the plane's normal when the site has no
+    rotation. Sites with both need an axis and a mirror plane containing it.
+    """
+    if symmetry is None:
+        symmetry = molecule_symmetry(mol, tol)
+    R_site = [_cartesian_operation(W, a, b) for W, _ in site_ops]
+    proper = [R for R in R_site if np.linalg.det(R) > 0 and not np.allclose(R, np.eye(3))]
+    improper = [R for R in R_site if np.linalg.det(R) < 0]
+    order = 1 + len(proper)  # rotations about z form a cyclic group of this order
+    site_normals = []
+    for R in improper:
+        w, v = np.linalg.eigh(R)  # mirror: eigenvalue -1 along the normal
+        site_normals.append(v[:, np.argmin(w)])
+
+    com = mol.get_center_of_mass()
+    rel = mol.positions - com
+    numbers = mol.get_atomic_numbers()
+    z = np.array([0.0, 0.0, 1.0])
+
+    def rotation_taking(u, v):
+        """Proper rotation taking unit vector u to unit vector v."""
+        c = np.clip(u @ v, -1.0, 1.0)
+        axis = np.cross(u, v)
+        if np.linalg.norm(axis) < 1e-8:
+            if c > 0:
+                return np.eye(3)
+            perp = _unit(np.cross(u, [1.0, 0.0, 0.0])) if abs(u[0]) < 0.9 else _unit(np.cross(u, [0.0, 1.0, 0.0]))
+            return _rotation(perp, np.pi)
+        return _rotation(_unit(axis), np.arccos(c))
+
+    def candidates():
+        if order > 1:
+            axes = list(symmetry["axes"].get(order, []))
+            rng.shuffle(axes)
+            for u in axes:
+                for sign in rng.permutation([1, -1]):
+                    Q = rotation_taking(sign * u, z)
+                    if not site_normals:
+                        yield _rotation(z, rng.uniform(0, 2 * np.pi)) @ Q
+                        continue
+                    target = site_normals[0]
+                    normals = [Q @ m for m in symmetry["mirrors"] if abs(m @ u) < 1e-3]
+                    rng.shuffle(normals)
+                    for m in normals:
+                        phi = np.arctan2(target[1], target[0]) - np.arctan2(m[1], m[0])
+                        yield _rotation(z, phi) @ Q
+        else:
+            target = site_normals[0]
+            mirrors = list(symmetry["mirrors"])
+            rng.shuffle(mirrors)
+            for m in mirrors:
+                Q = rotation_taking(m, target)
+                yield _rotation(target, rng.uniform(0, 2 * np.pi)) @ Q
+
+    for Q in candidates():
+        oriented = rel @ Q.T
+        if all(_maps_onto_itself(oriented, numbers, R, tol) for R in R_site):
+            out = mol.copy()
+            out.positions = oriented + com
+            return out
+    return None
+
+
+def _special_site(group, rng):
+    """Draw a special position: (fractional point, stabilizer ops), or None."""
+    ops = [(W, t) for W, t in group_operations(group) if not np.allclose(W, np.eye(2))]
+    if not ops:
+        return None
+    for k in rng.permutation(len(ops)):
+        x = _fixed_points(*ops[k], rng)
+        if x is not None:
+            return x, site_stabilizer(group, x)
+    return None
+
+
+def build_layer_from_site(mol, group, a, b, frac_position, z_cell_length=100.0):
+    """Like build_layer, but one copy per distinct position (for special sites)."""
+    layer = build_layer(mol, group, a, b, frac_position, z_cell_length)
+    n = len(mol)
+    keep, seen = [], []
+    C = np.column_stack([a, b])
+    for k in range(len(layer) // n):
+        com = layer[k * n:(k + 1) * n].get_center_of_mass()[:2]
+        frac = np.linalg.solve(C, com)
+        if not any(_same_frac(frac, s, 1e-5) for s in seen):
+            seen.append(frac)
+            keep.extend(range(k * n, (k + 1) * n))
+    return layer[keep]
