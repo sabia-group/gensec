@@ -261,7 +261,7 @@ PARAMETER_SCHEMA = {
                             "activate": {"type": "bool",   "default": True,     "description": "Sample molecular orientations"},
                             "known":    {"type": "bool",   "default": False,    "description": "Use a known orientation instead of sampling"},
                             "same":     {"type": "bool",   "description": "Apply same orientation to all"},
-                            "values":   {"type": "string", "description": "random or fixed"},
+                            "values":   {"type": "string", "description": "random or uniform_tilt; discretized and restricted are experimental"},
                             "angle":    {"type": "float",  "description": "Angle used by the known-orientation mode"},
                             "vector": {
                                 "type": "nested_dict",

@@ -194,6 +194,19 @@ class Structure:
 
             elif (
                 parameters["configuration"]["orientations"]["values"]
+                == "uniform_tilt"
+            ):
+                tilt = random() * np.pi / 2
+                azimuth = np.arctan2(random(), random())
+                vector = np.array([
+                    np.sin(tilt) * np.cos(azimuth),
+                    np.sin(tilt) * np.sin(azimuth),
+                    np.cos(tilt),
+                ])
+                quaternion = produce_quaternion(randint(0, 360), vector)
+
+            elif (
+                parameters["configuration"]["orientations"]["values"]
                 == "discretized"
             ):
                 # Discretizes the values for the main vector of the molecuele

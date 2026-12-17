@@ -30,6 +30,34 @@ atom symbols no longer match the template.
 ``Fixed_frame`` shifts the highest frame atom to z = 0 during initialization.
 When passed an existing ASE Atoms object, this operation modifies it in place.
 
+Orientation sampling
+--------------------
+
+``configuration.orientations.values`` selects how orientations are sampled:
+
+* ``"random"``: samples a rotation angle and randomizes the molecular axis
+  direction within one hemisphere octant, favouring tilted orientations.
+* ``"uniform_tilt"``: samples the tilt of the mass-weighted principal axis
+  uniformly from 0 to 90 degrees relative to the z axis. For planar molecules,
+  this approximates the plane normal: 0 degrees is approximately flat-lying.
+  For non-planar molecules, this axis may not represent the desired tilt.
+  The remaining orientation sampling is the same as in ``"random"``.
+* ``"discretized"`` (legacy): chooses angles and direction components from
+  specified discrete values.
+* ``"restricted"`` (legacy): draws an integer angle and direction components
+  from specified ranges. Component bounds do not directly bound the tilt.
+
+The legacy modes lack dedicated validation and tests. In particular,
+``"discretized"`` with ``vector.type`` set to ``"exclusion"`` retains one
+randomly selected direction component rather than excluding it. Treat these
+modes as experimental.
+Mode names are not validated; unrecognized names use the ``"restricted"``
+code path.
+
+Neither ``"random"`` nor ``"uniform_tilt"`` samples all 3D orientations
+uniformly. Measured plane tilts can differ from sampled axis tilts, and
+rejection checks or relaxation can change the final distribution.
+
 Python reference
 ----------------
 
