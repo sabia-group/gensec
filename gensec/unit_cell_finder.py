@@ -271,6 +271,26 @@ def Unit_cell_finder(mol,
     vdw_array = vdw_radii * seperation_factor
 
     if parameters is not None:
+        plane_groups = parameters["unit_cell_finder"].get("plane_groups", {})
+        if plane_groups.get("activate", False):
+            from gensec.plane_groups import plane_group_cell
+            chirality = plane_groups["chirality"]
+            layer, _ = plane_group_cell(
+                mol,
+                groups=plane_groups["groups"],
+                weights=plane_groups.get("weights"),
+                chiral=None if chirality == "auto" else chirality == "chiral",
+                area_factor=plane_groups["area_factor"],
+                min_angle=min_angle,
+                max_angle=max_angle,
+                ratio_range=plane_groups["ratio_range"],
+                max_tries=plane_groups["max_tries"],
+                max_area_ratio=plane_groups["max_area_ratio"],
+                z_cell_length=z_cell_length,
+                vdw_array=vdw_array,
+            )
+            return layer, layer.cell[0].copy(), layer.cell[1].copy()
+
         random_lattice = parameters["unit_cell_finder"].get("random_lattice", {})
         if random_lattice.get("activate", False):
             return random_unit_cell(

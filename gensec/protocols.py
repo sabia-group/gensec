@@ -217,13 +217,18 @@ class Protocol:
                     if not in_db:
                         if parameters["supercell_finder"]["activate"] and parameters["supercell_finder"]["unit_cell_method"] == "find":
                             oriented_mol_with_cell, _, _ = Unit_cell_finder(oriented_mol, parameters = parameters)
+                            # Plane-group cells hold several copies of the molecule; record the group.
+                            cell_info = {key: oriented_mol_with_cell.info[key]
+                                         for key in ("plane_group", "n_molecules_cell")
+                                         if key in oriented_mol_with_cell.info}
                             wall_info = {}
                             if wall_relaxation is not None:
                                 # Relax the in-plane lattice and COM height of the rigid layer on a
                                 # featureless vdW wall before matching it to the substrate.
                                 try:
                                     oriented_mol_with_cell, wall_info = wall_relaxation.relax(
-                                        oriented_mol_with_cell, [len(m) for m in structure.molecules])
+                                        oriented_mol_with_cell,
+                                        [len(structure.atoms)] * (len(oriented_mol_with_cell) // len(structure.atoms)))
                                     if contact_mode:
                                         # Sample the gap around the relaxed one; the wall plane is the top substrate layer.
                                         relaxed_gap = float(oriented_mol_with_cell.positions[:, 2].min())
@@ -260,6 +265,7 @@ class Protocol:
                             if is_good:
                                 conf = structure.get_configuration(supercell_finder.F_atoms)
                                 conf.update(wall_info)
+                                conf.update(cell_info)
                                 if contact_mode:
                                     conf["z_gap_target"] = z_gap_target
                                     conf["z_gap"] = z_gap

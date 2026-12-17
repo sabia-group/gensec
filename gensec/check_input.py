@@ -37,6 +37,53 @@ def _check_random_lattice(unit_cell_finder):
         raise ValueError("unit_cell_finder.random_lattice.max_tries must be a positive integer.")
 
 
+def _check_plane_groups(parameters):
+    """Fill defaults for unit_cell_finder.plane_groups and validate it."""
+    from gensec.plane_groups import PLANE_GROUPS
+
+    unit_cell_finder = parameters["unit_cell_finder"]
+    plane_groups = unit_cell_finder.setdefault("plane_groups", {"activate": False})
+    if not isinstance(plane_groups, dict):
+        raise ValueError("unit_cell_finder.plane_groups must be an object.")
+    plane_groups.setdefault("activate", False)
+    if not _is_active(plane_groups.get("activate", False)):
+        return
+    allowed = {"activate", "groups", "weights", "chirality", "area_factor", "ratio_range",
+               "max_tries", "max_area_ratio"}
+    unknown = set(plane_groups) - allowed
+    if unknown:
+        raise ValueError(f"Unknown plane_groups settings: {sorted(unknown)}.")
+    if _is_active(unit_cell_finder.get("random_lattice", {}).get("activate", False)):
+        raise ValueError("unit_cell_finder.plane_groups and random_lattice cannot both be active; "
+                         "plane_groups draws its own lattice.")
+    if parameters.get("number_of_replicas", 1) != 1:
+        raise ValueError("unit_cell_finder.plane_groups needs number_of_replicas 1: "
+                         "the plane group makes the other molecules of the cell.")
+    groups = plane_groups.setdefault("groups", "all")
+    if groups != "all":
+        if not isinstance(groups, list) or not groups or any(g not in PLANE_GROUPS for g in groups):
+            raise ValueError(f"unit_cell_finder.plane_groups.groups must be 'all' or a list of: {sorted(PLANE_GROUPS)}.")
+    weights = plane_groups.get("weights")
+    if weights is not None:
+        if (not isinstance(weights, dict) or any(g not in PLANE_GROUPS for g in weights)
+                or any(isinstance(w, bool) or not isinstance(w, (int, float)) or w < 0 for w in weights.values())):
+            raise ValueError("unit_cell_finder.plane_groups.weights must map plane group names to non-negative numbers.")
+    if plane_groups.setdefault("chirality", "auto") not in ("auto", "chiral", "achiral"):
+        raise ValueError("unit_cell_finder.plane_groups.chirality must be 'auto', 'chiral' or 'achiral'.")
+    area_factor = plane_groups.setdefault("area_factor", [1.0, 1.3])
+    if (not isinstance(area_factor, (list, tuple)) or len(area_factor) != 2
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in area_factor)
+            or area_factor[0] < 1.0 or area_factor[1] < area_factor[0]):
+        raise ValueError("unit_cell_finder.plane_groups.area_factor must be [min, max] with 1 <= min <= max.")
+    for key, default, low in (("ratio_range", 2.0, 1.0), ("max_area_ratio", 1.5, 1.0)):
+        value = plane_groups.setdefault(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value < low:
+            raise ValueError(f"unit_cell_finder.plane_groups.{key} must be a number >= {low}.")
+    max_tries = plane_groups.setdefault("max_tries", 100)
+    if isinstance(max_tries, bool) or not isinstance(max_tries, int) or max_tries < 1:
+        raise ValueError("unit_cell_finder.plane_groups.max_tries must be a positive integer.")
+
+
 def _check_duplicates(parameters):
     """Fill defaults for the duplicates block and validate it."""
     duplicates = parameters.setdefault("duplicates", {"activate": False})
@@ -257,6 +304,7 @@ def Check_input(parameters):
         
         if parameters["supercell_finder"]["unit_cell_method"] == "find":
             _check_random_lattice(parameters["unit_cell_finder"])
+            _check_plane_groups(parameters)
 
         if "max_area_diff" not in parameters["supercell_finder"]:
             parameters["supercell_finder"]["max_area_diff"] = 0.1
