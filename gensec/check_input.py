@@ -101,20 +101,21 @@ def _check_duplicates(parameters):
     duplicates.setdefault("activate", False)
     if not _is_active(duplicates.get("activate", False)):
         return
-    allowed = {"activate", "model", "device", "distance_threshold", "energy_threshold",
-               "check_generated", "cluster_relaxed"}
+    allowed = {"activate", "model", "device", "distance_threshold", "relaxed_distance_threshold",
+               "energy_threshold", "check_generated", "cluster_relaxed"}
     unknown = set(duplicates) - allowed
     if unknown:
         raise ValueError(f"Unknown duplicates settings: {sorted(unknown)}.")
     duplicates.setdefault("model", "mace_mp:small")
     duplicates.setdefault("device", "cpu")
     duplicates.setdefault("distance_threshold", 1e-3)
-    duplicates.setdefault("energy_threshold", 1e-4)
+    duplicates.setdefault("relaxed_distance_threshold", 1e-2)
+    duplicates.setdefault("energy_threshold", 1e-3)
     duplicates.setdefault("check_generated", True)
     duplicates.setdefault("cluster_relaxed", True)
     if not isinstance(duplicates["model"], str) or not duplicates["model"]:
         raise ValueError("duplicates.model must be a non-empty string.")
-    for key in ("distance_threshold", "energy_threshold"):
+    for key in ("distance_threshold", "relaxed_distance_threshold", "energy_threshold"):
         value = duplicates[key]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value < 0:
             raise ValueError(f"duplicates.{key} must be a finite non-negative number.")

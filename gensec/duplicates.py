@@ -197,8 +197,8 @@ def cluster_relaxed(settings,
     """Group relaxed structures and keep the lowest-energy one per group.
 
     Structures are visited from lowest to highest energy per atom. Each one
-    joins the first kept structure that is within ``distance_threshold`` in
-    descriptor distance and within ``energy_threshold`` (eV/atom) in energy;
+    joins the first kept structure that is within ``relaxed_distance_threshold``
+    (falling back to ``distance_threshold``) in descriptor distance and within ``energy_threshold`` (eV/atom) in energy;
     otherwise it starts a new group. The kept structures are written to
     ``out_db_path`` with ``cluster_id`` and ``cluster_size`` keys, and the
     database is rewritten on every call.
@@ -217,7 +217,7 @@ def cluster_relaxed(settings,
         and ``members`` (row ids of the relaxed database).
     """
     calc = descriptor_calculator or make_descriptor_calculator(settings, calculator)
-    distance_threshold = float(settings["distance_threshold"])
+    distance_threshold = float(settings.get("relaxed_distance_threshold", settings["distance_threshold"]))
     energy_threshold = float(settings["energy_threshold"])
 
     relaxed_db = ase.db.connect(relaxed_db_path)

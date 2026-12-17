@@ -125,6 +125,8 @@ def test_check_duplicates_defaults_and_validation():
     _check_duplicates(params)
     assert params["duplicates"]["model"] == "mace_mp:small"
     assert params["duplicates"]["distance_threshold"] == 1e-3
+    assert params["duplicates"]["relaxed_distance_threshold"] == 1e-2
+    assert params["duplicates"]["energy_threshold"] == 1e-3
 
     with pytest.raises(ValueError, match="Unknown duplicates"):
         _check_duplicates({"configuration": {}, "duplicates": {"activate": True, "treshold": 1}})

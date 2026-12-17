@@ -24,7 +24,8 @@ Settings
        "model": "mace_mp:small",
        "device": "cpu",
        "distance_threshold": 1e-3,
-       "energy_threshold": 1e-4,
+       "relaxed_distance_threshold": 1e-2,
+       "energy_threshold": 1e-3,
        "check_generated": true,
        "cluster_relaxed": true
      }
@@ -49,8 +50,9 @@ never duplicates. The descriptor does not change under translation, rotation
 or a different choice of supercell for the same packing.
 
 Generated structures are duplicates when the distance is below
-``distance_threshold``. Relaxed structures must also be within
-``energy_threshold`` in energy per atom (eV/atom).
+``distance_threshold``. Relaxed structures are grouped when the distance is
+below ``relaxed_distance_threshold`` and the energy per atom differs by less
+than ``energy_threshold`` (eV/atom).
 
 Choosing thresholds
 -------------------
@@ -59,10 +61,14 @@ The descriptors respond much more to the internal geometry of the molecule
 than to the packing. With rigid molecules, exact duplicates have a distance of
 about 1e-15, while different packings of benzene layers tested with
 ``mace_mp:small`` were 3e-3 or more apart. Copies relaxed into the same
-minimum (fmax 0.01 eV/Å) were about 2e-4 apart and within 0.02 meV/atom. The
-defaults (1e-3 and 1e-4 eV/atom) follow from these numbers, but they should be
-checked for a new system, for example by relaxing a few structures twice from
-slightly perturbed starts.
+minimum (fmax 0.01 eV/Å) were about 2e-4 apart and within 0.02 meV/atom. In
+the worked example, rattled copies of benzene on graphene relaxed into the same
+minimum ended 2e-3 to 4e-3 apart and about 0.1 meV/atom apart, so a single
+tight threshold split them into separate groups. The defaults are therefore
+1e-3 for generated structures, which keeps distinct packings apart, and 1e-2
+with 1 meV/atom (1e-3 eV/atom) for relaxed ones. Check them for a new system,
+for example by relaxing a few structures twice from slightly perturbed
+starts.
 
 Python reference
 ----------------
