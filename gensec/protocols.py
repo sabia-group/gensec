@@ -217,6 +217,15 @@ class Protocol:
                     if not in_db:
                         if parameters["supercell_finder"]["activate"] and parameters["supercell_finder"]["unit_cell_method"] == "find":
                             oriented_mol_with_cell, _, _ = Unit_cell_finder(oriented_mol, parameters = parameters)
+                            max_atoms = parameters["supercell_finder"].get("max_atoms")
+                            minimum_atoms = len(oriented_mol_with_cell) + len(fixed_frame.fixed_frame)
+                            if max_atoms is not None and minimum_atoms > max_atoms:
+                                print(
+                                    f"Unit cell rejected before wall relaxation: at least {minimum_atoms} atoms "
+                                    f"are required, exceeding max_atoms {max_atoms}."
+                                )
+                                self.trials += 1
+                                continue
                             # Plane-group cells hold several copies of the molecule; record the group.
                             cell_info = {key: oriented_mol_with_cell.info[key]
                                          for key in ("plane_group", "n_molecules_cell", "special_position")

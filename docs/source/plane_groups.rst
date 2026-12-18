@@ -56,6 +56,10 @@ For each generated structure, with the molecule in its sampled orientation:
 The structures in the database record ``plane_group`` and
 ``n_molecules_cell``. The cell then goes through wall relaxation (each copy
 is a separate rigid molecule) and the supercell finder as usual.
+When ``supercell_finder.max_atoms`` is set, cells whose molecular atoms plus
+one substrate unit cell already exceed that limit are rejected before wall
+relaxation. This is a lower-bound check: other cells may still exceed the
+limit after matching, and passing it does not limit relaxation memory use.
 ``plane_groups`` cannot be combined with ``random_lattice`` and needs
 ``number_of_replicas: 1``, since the group makes the other molecules.
 

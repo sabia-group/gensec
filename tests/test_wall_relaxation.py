@@ -181,6 +181,45 @@ def test_generation_uses_relaxed_cell_before_supercell_finder(tmp_path, monkeypa
     assert abs(np.linalg.det(captured["cell"][:2, :2])) == pytest.approx(row.wall_area)
 
 
+@pytest.mark.parametrize(
+    ("max_atoms", "should_relax"),
+    [(2, False), (3, True), (4, True), (None, True)],
+)
+def test_atom_limit_rejects_impossible_cells_before_wall_relaxation(
+    tmp_path, monkeypatch, capsys, max_atoms, should_relax
+):
+    import gensec.protocols as protocols
+
+    monkeypatch.chdir(tmp_path)
+    molecule = Atoms("H2", positions=[[0, 0, 0], [0.74, 0, 0]], cell=[3, 3, 30], pbc=True)
+    surface = Atoms("C", positions=[[0, 0, 0]], cell=[3, 3, 30], pbc=True)
+    write("molecule.extxyz", molecule)
+    write("surface.extxyz", surface)
+    calls = []
+
+    class RecordingWall:
+        def __init__(self, params):
+            pass
+
+        def relax(self, molecule_with_cell, molecule_sizes=None):
+            calls.append(len(molecule_with_cell))
+            raise ValueError("stop after recording relaxation")
+
+    monkeypatch.setattr(protocols, "WallRelaxation", RecordingWall)
+    monkeypatch.setattr(protocols, "all_right", lambda *args: True)
+    monkeypatch.setattr(protocols, "Unit_cell_finder", lambda mol, parameters: (mol, None, None))
+    p = parameters()
+    p["trials"] = 1
+    if max_atoms is not None:
+        p["supercell_finder"]["max_atoms"] = max_atoms
+    protocols.Protocol().run(p)
+
+    assert bool(calls) is should_relax
+    assert connect("db_generated.db").count() == 0
+    if not should_relax:
+        assert "at least 3 atoms are required, exceeding max_atoms 2" in capsys.readouterr().out
+
+
 def test_mace_off_benzene_layer():
     pytest.importorskip("mace")
     from gensec.unit_cell_finder import Unit_cell_finder
