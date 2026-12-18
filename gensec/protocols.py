@@ -18,6 +18,7 @@ from ase.io.trajectory import Trajectory
 from gensec.unit_cell_finder import Unit_cell_finder, gen_base_sheet
 from gensec.contact_sampling import calculate_z_gap_shift
 from gensec.wall_relaxation import WallRelaxation
+from gensec.duplicates import DuplicateFilter, cluster_relaxed
 
 # TODO: Add a permanent log containing at least all print outputs
 
@@ -140,6 +141,26 @@ class Protocol:
             if _is_active_config(parameters.get("wall_relaxation", {}).get("activate", False)):
                 wall_relaxation = WallRelaxation(parameters["wall_relaxation"])
 
+            duplicates = parameters.get("duplicates", {})
+            duplicate_filter = None
+            if _is_active_config(duplicates.get("activate", False)) and duplicates.get("check_generated", True):
+                duplicate_filter = DuplicateFilter(
+                    duplicates,
+                    calculator=calculator.calculator if parameters["configuration"]["check_forces"]["activate"] else None,
+                )
+
+            def unique_row_data(full_atoms, n_mol_atoms):
+                """Return row data with the descriptor, or None for a duplicate."""
+                if duplicate_filter is None:
+                    return {}
+                duplicate_filter.sync(db_generated_visual)
+                desc = duplicate_filter.describe(full_atoms, n_mol_atoms)
+                distance = duplicate_filter.closest(desc)
+                if distance < duplicate_filter.threshold:
+                    print(f"Duplicate of a stored structure (descriptor distance {distance:.2e})")
+                    return None
+                return duplicate_filter.row_data(desc, n_mol_atoms)
+
             if "definite" in parameters["configuration"]:
                 definite = parameters["configuration"]["definite"]["activate"]
             else:
@@ -196,13 +217,18 @@ class Protocol:
                     if not in_db:
                         if parameters["supercell_finder"]["activate"] and parameters["supercell_finder"]["unit_cell_method"] == "find":
                             oriented_mol_with_cell, _, _ = Unit_cell_finder(oriented_mol, parameters = parameters)
+                            # Plane-group cells hold several copies of the molecule; record the group.
+                            cell_info = {key: oriented_mol_with_cell.info[key]
+                                         for key in ("plane_group", "n_molecules_cell", "special_position")
+                                         if key in oriented_mol_with_cell.info}
                             wall_info = {}
                             if wall_relaxation is not None:
                                 # Relax the in-plane lattice and COM height of the rigid layer on a
                                 # featureless vdW wall before matching it to the substrate.
                                 try:
                                     oriented_mol_with_cell, wall_info = wall_relaxation.relax(
-                                        oriented_mol_with_cell, [len(m) for m in structure.molecules])
+                                        oriented_mol_with_cell,
+                                        [len(structure.atoms)] * (len(oriented_mol_with_cell) // len(structure.atoms)))
                                     if contact_mode:
                                         # Sample the gap around the relaxed one; the wall plane is the top substrate layer.
                                         relaxed_gap = float(oriented_mol_with_cell.positions[:, 2].min())
@@ -239,6 +265,7 @@ class Protocol:
                             if is_good:
                                 conf = structure.get_configuration(supercell_finder.F_atoms)
                                 conf.update(wall_info)
+                                conf.update(cell_info)
                                 if contact_mode:
                                     conf["z_gap_target"] = z_gap_target
                                     conf["z_gap"] = z_gap
@@ -250,7 +277,12 @@ class Protocol:
                                         supercell_finder.F_atoms[i:i + count]
                                         for i in range(0, len(supercell_finder.F_atoms), count)
                                     ]
+                                row_data = None
                                 if all_right(structure_temp, fixed_frame_temp):
+                                    row_data = unique_row_data(supercell_finder.joined_atoms, len(supercell_finder.F_atoms))
+                                    if row_data is None:
+                                        is_good = False
+                                if row_data is not None:
                                     if parameters["configuration"]["check_forces"]["activate"] == True:
                                         if "max_atoms" in parameters["supercell_finder"] and len(supercell_finder.joined_atoms) > parameters["supercell_finder"]["max_atoms"]:
                                             print("Too many atoms in the supercell")
@@ -261,9 +293,9 @@ class Protocol:
                                             supercell_finder.joined_atoms.calc = calculator.calculator
                                             if not run_with_timeout_decorator(lambda: (supercell_finder.joined_atoms.get_forces() ** 2).sum(axis=1).max(), return_inf,
                                                                                         timeout = parameters["configuration"]["check_forces"]["max_time"]) > parameters["configuration"]["check_forces"]["max_force"] ** 2:
-                                                db_generated.write(supercell_finder.F_atoms, **conf)
-                                                db_generated_frames.write(supercell_finder.S_atoms, **conf)
-                                                db_generated_visual.write(supercell_finder.joined_atoms, **conf)
+                                                db_generated.write(supercell_finder.F_atoms, data=row_data, **conf)
+                                                db_generated_frames.write(supercell_finder.S_atoms, data=row_data, **conf)
+                                                db_generated_visual.write(supercell_finder.joined_atoms, data=row_data, **conf)
                                                 write("good_luck.xyz",supercell_finder.joined_atoms,format="extxyz")
 
                                             else:
@@ -271,21 +303,24 @@ class Protocol:
                                                 is_good = False
 
                                     else:
-                                        db_generated.write(supercell_finder.F_atoms, **conf)
-                                        db_generated_frames.write(supercell_finder.S_atoms, **conf)
-                                        db_generated_visual.write(supercell_finder.joined_atoms, **conf)
+                                        db_generated.write(supercell_finder.F_atoms, data=row_data, **conf)
+                                        db_generated_frames.write(supercell_finder.S_atoms, data=row_data, **conf)
+                                        db_generated_visual.write(supercell_finder.joined_atoms, data=row_data, **conf)
                                         write("good_luck.xyz",supercell_finder.joined_atoms,format="extxyz")
 
                                 else:
                                     is_good = False
                         else:
                             merged = merge_together(structure, fixed_frame)
-                            if parameters["configuration"]["check_forces"]["activate"]:
+                            row_data = unique_row_data(merged, sum(len(molecule) for molecule in structure.molecules))
+                            if row_data is None:
+                                is_good = False
+                            elif parameters["configuration"]["check_forces"]["activate"]:
                                 merged.calc = calculator.calculator
                                 if not run_with_timeout_decorator(lambda: (merged.get_forces() ** 2).sum(axis=1).max(), return_inf,
                                                                                 timeout = parameters["configuration"]["check_forces"]["max_time"]) > parameters["configuration"]["check_forces"]["max_force"] ** 2:
-                                    db_generated.write(structure.atoms_object(), **conf)
-                                    db_generated_visual.write(merged,**conf)
+                                    db_generated.write(structure.atoms_object(), data=row_data, **conf)
+                                    db_generated_visual.write(merged, data=row_data, **conf)
                                     write("good_luck.xyz",merged,format="extxyz")
 
                                 else:
@@ -293,8 +328,8 @@ class Protocol:
                                     is_good = False
 
                             else:
-                                db_generated.write(structure.atoms_object(), **conf)
-                                db_generated_visual.write(merged,**conf)
+                                db_generated.write(structure.atoms_object(), data=row_data, **conf)
+                                db_generated_visual.write(merged, data=row_data, **conf)
                                 write("good_luck.xyz",merged,format="extxyz")
 
                     else:
@@ -430,3 +465,7 @@ class Protocol:
                 os.chdir(original_cwd)
 
             print("Finished relaxations.")
+
+            duplicates = parameters.get("duplicates", {})
+            if _is_active_config(duplicates.get("activate", False)) and duplicates.get("cluster_relaxed", True):
+                cluster_relaxed(duplicates, calculator=calculator.calculator)

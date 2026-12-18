@@ -10,3 +10,5 @@ gensec
    structure
    contact_sampling
    wall_relaxation
+   duplicates
+   plane_groups
