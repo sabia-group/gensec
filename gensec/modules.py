@@ -915,6 +915,9 @@ def all_right(structure, fixed_frame):
                             ):
                                 if adsorption_surface(structure, fixed_frame):
                                     ready = True
+                            elif hasattr(structure, "adsorption"):
+                                if adsorption_point(structure, fixed_frame):
+                                    ready = True
                             else:
                                 ready = True
                     else:
