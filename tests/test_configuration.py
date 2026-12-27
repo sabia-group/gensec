@@ -6,6 +6,7 @@ import pytest
 from ase import Atom, Atoms
 from ase.io import read, write
 
+from gensec.modules import internal_clashes
 from gensec.check_input import Check_input
 from gensec.modules import create_connectivity_matrix
 from gensec.structure import Structure
@@ -164,9 +165,8 @@ def test_applied_configuration_can_be_read_back(build, hexane):
                                    template.get_all_distances()[tuple(bonds.T)], atol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="known bug: with 10 or more torsions the sampled angles are replaced by random ones")
-def test_long_chain_gets_the_sampled_torsions(build):
+@pytest.fixture
+def chain(workdir):
     """Zigzag C14H30 has eleven rotatable bonds."""
     chain = Atoms("C14", positions=[[1.27 * i, 0.84 * (i % 2), 0] for i in range(14)])
     for i, carbon in enumerate(chain.positions.copy()):
@@ -175,13 +175,38 @@ def test_long_chain_gets_the_sampled_torsions(build):
             chain.append(Atom("H", carbon + [0, 0.63 * side, z]))
     chain += Atoms("H2", positions=[[-0.89, 0.63, 0], [1.27 * 13 + 0.89, 0.21, 0]])
     write("chain.xyz", chain, format="extxyz")
-    structure, parameters = build(geometry={"filename": "chain.xyz"}, configuration={
+    return {"filename": "chain.xyz"}
+
+
+def test_long_chain_gets_the_sampled_torsions(build, chain):
+    structure, parameters = build(geometry=chain, configuration={
         "torsions": {"activate": True, "values": "restricted", "max_angle": 0}})
     assert len(structure.list_of_torsions) == 11
     conf = {key: 180.0 if "t" in key else value for key, value in structure.create_configuration(parameters)[1].items()}
     structure.apply_conf(conf)
     measured = structure.get_configuration(structure.atoms_object())
     assert [measured[f"m0t{k}"] for k in range(11)] == pytest.approx([180.0] * 11, abs=1e-3)
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_long_chain_is_stored_with_the_angles_it_has(build, chain, same):
+    """Angles that lead to a clash are drawn again; the configuration must hold the new ones."""
+    structure, parameters = build(geometry=chain, number_of_replicas=2, configuration={
+        "torsions": {"activate": True, "values": "discretized", "angles_linspace": [0, 300, 6], "same": same}})
+    changed = 0
+    for _ in range(5):
+        _, conf = structure.create_configuration(parameters)
+        sampled = dict(conf)
+        structure.apply_conf(conf)
+        changed += conf != sampled
+        assert not internal_clashes(structure)
+        measured = structure.get_configuration(structure.atoms_object())
+        for i, k in np.ndindex(2, 11):
+            difference = measured[f"m{i}t{k}"] - conf[f"m{i}t{k}"]
+            assert abs((difference + 180) % 360 - 180) < 1e-3
+            assert conf[f"m{i}t{k}"] in np.linspace(0, 300, 6)
+        assert all(conf[f"m0t{k}"] == conf[f"m1t{k}"] for k in range(11)) is same
+    assert changed
 
 
 def test_eleven_molecules_do_not_mix_their_keys(build):
