@@ -134,20 +134,17 @@ def test_film_with_equal_stretches_keeps_its_shape(finder, film):
         result.F_atoms[:n].get_all_distances(), result.F_geo.get_all_distances(), atol=1e-8)
 
 
-@pytest.mark.parametrize("film", [
-    pytest.param([4.9, 4.7], id="aligned"),
-    pytest.param([4.1, 4.4], id="rotated", marks=pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="known bug: the clash check uses the molecules before the film is rotated")),
-])
+@pytest.mark.parametrize("film", [[4.9, 4.7], [4.1, 4.4]], ids=["aligned", "rotated"])
 def test_checked_molecules_are_the_stored_film(finder, film):
     """The clash check must see the same molecules that are written to the database."""
     result = finder(film=film)
     result.run()
-    checked = Structure(result.parameters, result).atoms_object()
-    shift = checked.positions - result.F_atoms.positions
-    shift -= shift[0]
-    fractional = shift @ np.linalg.inv(result.cell)
-    np.testing.assert_allclose((fractional - np.round(fractional)) @ result.cell, 0, atol=1e-6)
+    structure = Structure(result.parameters, result)
+    assert len(structure.molecules) == result.F_sc_points_number
+    np.testing.assert_allclose(structure.atoms_object().positions, result.F_atoms.positions)
+    for molecule in structure.molecules:
+        np.testing.assert_allclose(molecule.cell, result.cell)
+        assert molecule.pbc.all()
 
 
 def test_no_match_raises(finder):

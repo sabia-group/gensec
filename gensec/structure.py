@@ -50,11 +50,9 @@ class Structure:
             self.atoms.set_pbc(True)
             self.mu = None  # Parameter mu for exponential preconditioner
             # TODO: Change to account for multiple molecules in F_geo. If there are multiple molecules it is added as one to self.molecules right now.
-            self.molecules = []
-            for i in range(self.supercell_finder.F_sc_points_number):
-                self.molecules.append(self.atoms.copy())
-                old_com=self.molecules[i].get_center_of_mass()
-                self.molecules[i].set_center_of_mass(np.array([self.supercell_finder.F_sc_points[i, 0], self.supercell_finder.F_sc_points[i, 1], old_com[2]]))
+            # Take the molecules from the finished film, so that the clash checks see the rotated and stretched layer that is stored.
+            film = self.supercell_finder.F_atoms
+            self.molecules = [film[i:i + len(self.atoms)] for i in range(0, len(film), len(self.atoms))]
                 
             # self.num_molecules = self.supercell_finder.F_sc_points_number * self.parameters["number_of_replicas"]
             
