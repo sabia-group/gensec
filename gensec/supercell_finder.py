@@ -444,53 +444,35 @@ def get_supercells(max_range_1, max_range_2, row_mat, comp_angle = False):
         return Area, Tilde
     
 def svd2(A):
-    # Code by Jon Barron https://github.com/jonbarron/svd2.git
+    # Based on code by Jon Barron https://github.com/jonbarron/svd2.git
     # Adapted from https://lucidar.me/en/mathematics/singular-value-decomposition-of-a-2x2-matrix/
     '''
     Computes the singular value decomposition of a N 2x2 matrices A.
     '''
     
-    def f(X):
-        a = X[:,0,1] + X[:,1,0]
-        b = X[:,0,0] - X[:,1,1]
-        z = np.sqrt((b + 1j*a)/np.sqrt(a**2 + b**2))
-        z_real = np.real(z)
-        z_imag = np.imag(z)
-        q = (1 + 1/(z_real**2 + z_imag**2))
-        cos = 0.5 * z_real * q
-        sin = 0.5 * z_imag * q
-        Y = np.reshape(np.stack([cos, -sin, sin, cos], -1), [-1, 2, 2])
-        return Y
     if len(A.shape) == 2:
         A = np.reshape(A, [1, 2, 2])
-    
-    AAT = np.einsum('nij,nkj->nik', A, A) 
-    U = f(AAT)
 
-    trace = AAT[:,0,0] + AAT[:,1,1]
-    d = np.sqrt((AAT[:,0,0] - AAT[:,1,1])**2 + 4*(AAT[:,0,1] * AAT[:,1,0]))
-    s = np.sqrt(0.5 * (trace[...,None] + np.stack([d, -d], -1)))
+    AAT = np.einsum('nij,nkj->nik', A, A)
+    a = AAT[:,0,1] + AAT[:,1,0]
+    b = AAT[:,0,0] - AAT[:,1,1]
+    # For equal singular values a = b = 0, and any rotation U is valid.
+    angle = 0.5 * np.arctan2(a, b)
+    cos, sin = np.cos(angle), np.sin(angle)
+    U = np.reshape(np.stack([cos, -sin, sin, cos], -1), [-1, 2, 2])
 
-    ATA = np.einsum('nji,njk->nik', A, A) 
-    W = f(ATA)
+    # Take VT from U and A. An independent U and VT do not fit together
+    # when the singular values are (almost) equal.
+    UTA = np.einsum('nji,njk->nik', U, A)
+    s = np.linalg.norm(UTA, axis=-1)
+    VT = UTA / np.where(s > 0, s, 1.0)[..., None]
 
-    D00 = np.sign(
-        (U[:,0,0] * A[:,0,0] + U[:,1,0] * A[:,1,0]) * W[:,0,0] +
-        (U[:,0,0] * A[:,0,1] + U[:,1,0] * A[:,1,1]) * W[:,1,0])
-    D11 = np.sign(
-        (U[:,0,1] * A[:,0,0] + U[:,1,1] * A[:,1,0]) * W[:,0,1] +
-        (U[:,0,1] * A[:,0,1] + U[:,1,1] * A[:,1,1]) * W[:,1,1])
-    VT = np.reshape(np.stack([
-        W[:,0,0] * D00, W[:,1,0] * D00,
-        W[:,0,1] * D11, W[:,1,1] * D11], -1), [-1, 2, 2])
-    
-    
-    
     return np.squeeze(U), np.squeeze(s), np.squeeze(VT)
 
 def _stretch_only_scores(scores, singular_values):
     singular_values = np.atleast_2d(singular_values)
-    stretch_only = np.all(singular_values >= 1.0, axis=-1)
+    # The tolerance keeps perfect matches, which can be 1 - 1e-16 after rounding.
+    stretch_only = np.all(singular_values >= 1.0 - 1e-9, axis=-1)
     return np.where(stretch_only, scores, np.inf)
 
 def inv2(A: np.ndarray) -> np.ndarray:

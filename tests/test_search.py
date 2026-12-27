@@ -166,11 +166,13 @@ def test_restart_removes_a_damaged_restart_file(interrupted):
     assert (folder / "finished").exists()
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError, reason="known bug: a relaxation stopped before its first step cannot be restarted")
 def test_restart_before_the_first_step(interrupted):
-    folder, _, finish, _ = interrupted
+    folder, start, finish, _ = interrupted
     finish()
     assert (folder / "finished").exists()
+    images = list(Trajectory(folder / "trajectory_test.traj"))
+    np.testing.assert_allclose(images[0].positions, start.positions, atol=1e-6)
+    assert _fmax(images[-1]) < 0.06
 
 
 def test_finished_folders_are_left_alone(interrupted):

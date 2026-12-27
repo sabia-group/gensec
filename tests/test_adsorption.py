@@ -60,8 +60,7 @@ def test_surface_filter_rejects_a_molecule_that_crosses_the_plane():
     assert not adsorption_surface(structure, None)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug: 'one' accepts when a molecule is out of range and rejects otherwise")
-@pytest.mark.parametrize("heights, expected", [([4.5, 4.2], True), ([9.0, 9.0], False)])
+@pytest.mark.parametrize("heights, expected", [([4.5, 4.2], True), ([4.5, 9.0], True), ([9.0, 4.5], True), ([9.0, 9.0], False)])
 def test_surface_filter_one_molecule(heights, expected):
     assert bool(adsorption_surface(_structure(heights, "one"), None)) is expected
 
@@ -81,15 +80,15 @@ def test_point_defaults(workdir, make_parameters):
     assert structure.adsorption_surface is False
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug: the point filter is skipped when there is more than one molecule")
-def test_point_filter_with_two_molecules(workdir, make_parameters, slab_frame):
+@pytest.mark.parametrize("height, expected", [(50.0, False), (12.0, True)])
+def test_point_filter_with_two_molecules(workdir, make_parameters, slab_frame, height, expected):
     parameters = Check_input(make_parameters(
         number_of_replicas=2, fixed_frame=slab_frame,
-        configuration={"adsorption": {"activate": True, "method": "point", "point": [0, 0, 50.0]}}))
+        configuration={"adsorption": {"activate": True, "method": "point", "point": [0, 0, height]}}))
     structure, frame = Structure(parameters), Fixed_frame(parameters)
     structure.molecules[0].translate([0, 0, 5])
     structure.molecules[1].translate([0, 0, 10])
-    assert not all_right(structure, frame)
+    assert all_right(structure, frame) is expected
 
 
 def test_generation_keeps_only_molecules_in_range(workdir, make_parameters, slab_frame):

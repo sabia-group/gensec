@@ -26,8 +26,6 @@ def _count(name="db_generated"):
     return connect(name + ".db").count()
 
 
-@pytest.mark.xfail(strict=True, raises=UnboundLocalError,
-                   reason="known bug: generation without a fixed frame uses an undefined fixed_frame_sheet")
 def test_molecule_without_fixed_frame(workdir, make_parameters):
     _run(make_parameters())
     assert _count() == 3
@@ -111,8 +109,6 @@ def test_check_db_rejects_known_torsions(workdir, make_parameters, slab_frame, h
     assert angles == pytest.approx([170, 190], abs=1e-3)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="known bug: without torsions every structure counts as known, so only one is stored")
 def test_check_db_without_torsions(workdir, make_parameters, slab_frame):
     _run(make_parameters(trials=20, fixed_frame=slab_frame, protocol={"check_db": True}))
     assert _count() == 3

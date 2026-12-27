@@ -262,11 +262,11 @@ class Calculator:
             history_trajs = [i for i in os.listdir(directory) if "history" in i]
 
             if traj is None:
-                # No trajectory file found
+                # No trajectory file found, use the name that the relaxation will write
+                traj = "trajectory_{}.traj".format(parameters["name"])
                 if len(history_trajs) > 0:
                     # the history files found - rename the last trajectory file to trajectory
                     # and perform calculation from the this renamed traectory.
-                    traj = "trajectory_{}.traj".format(parameters["name"])
                     name_history_traj = "{:05d}_history_{}".format(
                         len(history_trajs), traj
                     )

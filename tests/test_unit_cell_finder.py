@@ -97,10 +97,12 @@ def test_adaptive_search(finder, settings):
     assert _area(cell.cell) == pytest.approx(2 * np.sqrt(3) * R_H ** 2, rel=1e-3)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug: the adaptive search only checks the nearest molecules of the next row")
-def test_adaptive_cells_do_not_overlap(finder):
-    mol = molecule("CH3CH2OH")
-    _, T1, T2 = finder(mol, adaptive={"activate": True})
+@pytest.mark.parametrize("name", ["CH3CH2OH", "C6H6", "H2O", "trans-butane"])
+@pytest.mark.parametrize("settings", [{}, {"scan_first": {"activate": True, "first_n_steps": 4}}])
+def test_adaptive_cells_do_not_overlap(finder, name, settings):
+    mol = molecule(name)
+    mol.rotate(25, "y")
+    _, T1, T2 = finder(mol, adaptive={"activate": True}, **settings)
     assert lattice_is_clash_free(mol, T1, T2, vdw_radii * (1 - 1e-9))
 
 

@@ -50,11 +50,9 @@ class Structure:
             self.atoms.set_pbc(True)
             self.mu = None  # Parameter mu for exponential preconditioner
             # TODO: Change to account for multiple molecules in F_geo. If there are multiple molecules it is added as one to self.molecules right now.
-            self.molecules = []
-            for i in range(self.supercell_finder.F_sc_points_number):
-                self.molecules.append(self.atoms.copy())
-                old_com=self.molecules[i].get_center_of_mass()
-                self.molecules[i].set_center_of_mass(np.array([self.supercell_finder.F_sc_points[i, 0], self.supercell_finder.F_sc_points[i, 1], old_com[2]]))
+            # Take the molecules from the finished film, so that the clash checks see the rotated and stretched layer that is stored.
+            film = self.supercell_finder.F_atoms
+            self.molecules = [film[i:i + len(self.atoms)] for i in range(0, len(film), len(self.atoms))]
                 
             # self.num_molecules = self.supercell_finder.F_sc_points_number * self.parameters["number_of_replicas"]
             
@@ -127,6 +125,18 @@ class Structure:
                     "list_of_tosrions"
                 ]
 
+    def sample_torsion(self, parameters):
+        """Draw one torsion angle in the way given by the "values" setting."""
+        settings = parameters["configuration"]["torsions"]
+        if settings["values"] == "random":
+            return randint(0, 360)
+        elif settings["values"] == "restricted":
+            return randint(-settings["max_angle"], settings["max_angle"])
+        elif settings["values"] == "discretized":
+            ang_ar = settings["angles_linspace"]
+            return choice(np.linspace(ang_ar[0], ang_ar[1], ang_ar[2]))
+        raise ValueError("Unknown torsion values: {}".format(settings["values"]))
+
     def create_configuration(self, parameters, success=None):
         """
         Creates a configuration for the structure.
@@ -153,15 +163,7 @@ class Structure:
             Returns:
                 tuple: A tuple containing a numpy array of torsion angles and a dictionary mapping each torsion to its angle.
             """
-            if parameters["configuration"]["torsions"]["values"] == "random":
-                torsions = np.array([randint(0, 360) for i in self.list_of_torsions])
-            elif parameters["configuration"]["torsions"]["values"] == "restricted":
-                max_angle = parameters["configuration"]["torsions"]["max_angle"]
-                torsions = np.array([randint(-max_angle, max_angle) for i in self.list_of_torsions])
-            elif parameters["configuration"]["torsions"]["values"] == "discretized":
-                ang_ar = parameters["configuration"]["torsions"]["angles_linspace"]
-                angles = np.linspace(ang_ar[0], ang_ar[1], ang_ar[2])
-                torsions = np.array([choice(angles) for i in self.list_of_torsions])
+            torsions = np.array([self.sample_torsion(parameters) for i in self.list_of_torsions])
             t = {
                 "m{}t{}".format(label, i): torsions[i]
                 for i in range(len(torsions))
@@ -356,7 +358,7 @@ class Structure:
 
         coms, c = make_com(self, parameters, label=0)
         
-        if not any(parameters["configuration"][i]["activate"] for i in parameters["configuration"]):
+        if not any(block.get("activate", False) for block in parameters["configuration"].values()):
             print("Nothing to sample")
             sys.exit(0)
             
@@ -581,10 +583,21 @@ class Structure:
         Getting the configuration in the form of dictionary and applies
         it to the structure object
 
+        Molecules with 10 or more torsions would almost always clash with
+        themselves. There, a torsion that leads to a clash is drawn again,
+        and the new angle is written back to conf.
+
         Arguments:
             conf (TYPE): Description
             conf {dictionary} -- Dictionary with configuration stored
         """
+
+        torsion_settings = self.parameters["configuration"]["torsions"]
+        many_torsions = torsion_settings["activate"] and len(self.list_of_torsions) >= 10
+        if many_torsions:
+            # Start from the template, which has no clashes.
+            for molecule in self.molecules:
+                molecule.set_positions(self.atoms.get_positions())
 
         for i in range(len(self.molecules)):
             mol_dict = dict(
@@ -608,32 +621,28 @@ class Structure:
 
             if self.parameters["configuration"]["torsions"]["activate"]:
                 # Set torsions
-                if len(self.list_of_torsions) >= 10:
-
-                    t = 0
-                    ttt = sample(
-                        range(len(self.list_of_torsions)),
-                        len(self.list_of_torsions),
-                    )
-                    # for t in range(len(self.list_of_torsions)):
-                    while t < len(self.list_of_torsions):
-                        fixed_indices = carried_atoms(
-                            self.connectivity_matrix_isolated,
-                            self.list_of_torsions[ttt[t]],
-                        )
-                        self.molecules[i].set_dihedral(
-                            angle=randint(1, 360),
-                            a1=self.list_of_torsions[ttt[t]][0],
-                            a2=self.list_of_torsions[ttt[t]][1],
-                            a3=self.list_of_torsions[ttt[t]][2],
-                            a4=self.list_of_torsions[ttt[t]][3],
-                            indices=fixed_indices,
-                        )
-                        if not internal_clashes(self):
-                            print("Torsion {} is ok".format(ttt[t]))
-                            t += 1
-                    else:
-                        pass
+                if many_torsions:
+                    copy_first = i > 0 and torsion_settings.get("same", False)
+                    for t in sample(range(len(self.list_of_torsions)), len(self.list_of_torsions)):
+                        torsion = self.list_of_torsions[t]
+                        fixed_indices = carried_atoms(self.connectivity_matrix_isolated, torsion)
+                        key = "m{}t{}".format(i, t)
+                        if copy_first:
+                            conf[key] = conf["m0t{}".format(t)]
+                        # A clash that is left after the last try is rejected by all_right.
+                        for attempt in range(100):
+                            if attempt > 0:
+                                conf[key] = self.sample_torsion(self.parameters)
+                            self.molecules[i].set_dihedral(
+                                angle=conf[key],
+                                a1=torsion[0],
+                                a2=torsion[1],
+                                a3=torsion[2],
+                                a4=torsion[3],
+                                indices=fixed_indices,
+                            )
+                            if copy_first or not internal_clashes(self):
+                                break
                 
                 # TODO: delete comments and keep out of master version. Instead use legacy branch or leave in old versions
                 # numtorsions = randint(1, 2)
@@ -783,7 +792,8 @@ class Structure:
         #TODO: Update this function
         """Check if the configuration is stored in database
 
-        [description]
+        Only torsion angles are compared. Without torsions nothing counts
+        as known.
 
         Arguments:
             conf (TYPE): Description
@@ -798,6 +808,8 @@ class Structure:
         """
 
         mol_dict = dict(filter(lambda item: "t" in item[0], conf.items()))
+        if not mol_dict:
+            return False
         thresh = 5
         periodic_keys = []
         keys = []

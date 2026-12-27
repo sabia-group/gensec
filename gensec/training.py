@@ -735,7 +735,13 @@ def run_training_loop(parameters, fps_db_path):
                 break
             print(f"[training] Round {round_index}: reusing {batch_written} pre-labeled structures starting at index {next_index}.")
 
-            _write_cumulative_train_db(global_labeled_db, cumulative_db)
+            # All rounds so far come from the pool, which holds no test structures.
+            _copy_labeled_subset_db(
+                pool_db_path,
+                cumulative_db,
+                limit=next_index + batch_written,
+                subset_label="train",
+            )
             datasets = prepare_mace_extxyz(parameters, cumulative_db, out_prefix=dataset_prefix)
         else:
             # Normal mode labels the next FPS slice with the reference calculator.

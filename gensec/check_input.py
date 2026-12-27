@@ -206,8 +206,15 @@ def Check_input(parameters):
             parameters["configuration"]["torsions"] = {"activate" : False}
             # TODO: Discuss defaults
         
+    parameters["configuration"]["orientations"].setdefault("values", "random")
+    for block in ("orientations", "coms"):
+        parameters["configuration"][block].setdefault("same", False)
+
     # TODO: Work on calculator and implement check after if search is activated.
     
+    if _is_active(protocol["check_db"]) and not _is_active(parameters["configuration"]["torsions"].get("activate", False)):
+        print("check_db compares only torsions, so it has no effect when torsions are not sampled.")
+
     if "check_forces" not in parameters["configuration"]:
         parameters["configuration"]["check_forces"] = {"activate" : False}
     elif "activate" not in parameters["configuration"]["check_forces"]:

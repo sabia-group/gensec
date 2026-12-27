@@ -109,34 +109,42 @@ def test_film_is_stretched_and_never_compressed(finder):
         assert result.F_atoms.get_distance(i, i + 1) == pytest.approx(0.74)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug: svd2 divides by zero when both stretches are equal")
-@pytest.mark.parametrize("matrix", [np.eye(2), 1.02 * np.eye(2), np.array([[0.6, -0.8], [0.8, 0.6]])])
-def test_svd_with_equal_singular_values(matrix):
-    U, S, V = svd2(matrix)
-    np.testing.assert_allclose(U @ np.diag(S) @ V, matrix, atol=1e-6)
+@pytest.mark.parametrize("stretch", [1.0, 1.02])
+@pytest.mark.parametrize("noise", [0, 1e-15])
+def test_svd_with_equal_singular_values(stretch, noise):
+    """The rotation must be right, also when rounding makes the two values differ a little."""
+    rng = np.random.default_rng(0)
+    for angle in rng.uniform(0, 2 * np.pi, 50):
+        rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+        matrix = stretch * rotation + noise * rng.normal(size=(2, 2))
+        U, S, V = svd2(matrix)
+        np.testing.assert_allclose(U @ np.diag(S) @ V, matrix, atol=1e-10)
+        np.testing.assert_allclose(U @ V, rotation, atol=1e-10)
+        if stretch == 1:
+            assert np.isfinite(_stretch_only_scores(np.zeros(1), S)).all()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug: the film atoms get invalid (nan) positions when both stretches are equal")
-def test_film_positions_of_a_perfect_match(finder):
-    result = finder(film=5.0)
+@pytest.mark.parametrize("film", [5.0, 4.8])
+def test_film_with_equal_stretches_keeps_its_shape(finder, film):
+    result = finder(film=film)
     result.run()
     assert np.isfinite(result.F_atoms.positions).all()
+    n = len(result.F_geo)
+    np.testing.assert_allclose(
+        result.F_atoms[:n].get_all_distances(), result.F_geo.get_all_distances(), atol=1e-8)
 
 
-@pytest.mark.parametrize("film", [
-    pytest.param([4.9, 4.7], id="aligned"),
-    pytest.param([4.1, 4.4], id="rotated", marks=pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="known bug: the clash check uses the molecules before the film is rotated")),
-])
+@pytest.mark.parametrize("film", [[4.9, 4.7], [4.1, 4.4]], ids=["aligned", "rotated"])
 def test_checked_molecules_are_the_stored_film(finder, film):
     """The clash check must see the same molecules that are written to the database."""
     result = finder(film=film)
     result.run()
-    checked = Structure(result.parameters, result).atoms_object()
-    shift = checked.positions - result.F_atoms.positions
-    shift -= shift[0]
-    fractional = shift @ np.linalg.inv(result.cell)
-    np.testing.assert_allclose((fractional - np.round(fractional)) @ result.cell, 0, atol=1e-6)
+    structure = Structure(result.parameters, result)
+    assert len(structure.molecules) == result.F_sc_points_number
+    np.testing.assert_allclose(structure.atoms_object().positions, result.F_atoms.positions)
+    for molecule in structure.molecules:
+        np.testing.assert_allclose(molecule.cell, result.cell)
+        assert molecule.pbc.all()
 
 
 def test_no_match_raises(finder):
