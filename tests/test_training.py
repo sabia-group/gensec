@@ -308,19 +308,11 @@ def _external(training_parameters, name):
     return _numbers("db_labeled_test.db"), _numbers("training_round_001/db_labeled_cumulative_001.db")
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError,
-                   reason="known bug: labels from another database are not added to the training set")
-def test_loop_with_labels_from_another_database(training_parameters, fake_mace):
-    test, train = _external(training_parameters, "labels.db")
-    assert sorted(test + train) == list(range(30))
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="known bug: the test structures are also used for training")
-def test_loop_with_labels_from_the_global_database(training_parameters, fake_mace):
-    test, train = _external(training_parameters, "db_labeled_global.db")
+@pytest.mark.parametrize("name", ["labels.db", "db_labeled_global.db"])
+def test_loop_with_labels_from_an_earlier_run(training_parameters, fake_mace, name):
+    test, train = _external(training_parameters, name)
     assert len(test) == 5
-    assert not set(test) & set(train)
+    assert sorted(test + train) == list(range(30))
 
 
 def test_phase_2(training_parameters, fake_mace, monkeypatch):
