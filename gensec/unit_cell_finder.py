@@ -325,7 +325,7 @@ def Unit_cell_finder(mol,
         sec_max = max_angle + phi1
         if adaptive:
             T2, _, _, _ = find_optimal_second_vector_adaptive(
-                dimer, s1,
+                mol, dimer, s1,
                 min_angle=sec_min, max_angle=sec_max,
                 n_points=n_points, tolerance=tolerance,
                 max_iterations=max_iterations,
@@ -383,7 +383,7 @@ def Unit_cell_finder(mol,
         
     if adaptive:
         T2, _, _, _ = find_optimal_second_vector_adaptive(
-        dimer, s1,
+        mol, dimer, s1,
         min_angle=min_angle,
         max_angle=max_angle,
         n_points=n_points,
@@ -599,8 +599,7 @@ def gen_base_sheet(mol, substrate, safety_factor=1.05, num_mol=1):
     
     return substrate_supercell
 
-# Old, needs update
-def find_optimal_second_vector_adaptive(dimer, s1, min_angle=np.radians(25), max_angle=np.pi/2,
+def find_optimal_second_vector_adaptive(mol, dimer, s1, min_angle=np.radians(25), max_angle=np.pi/2,
                                           n_points=5, tolerance=1e-3, max_iterations=10, vdw_array=vdw_radii, displacement_version="full"):
     """
     Adaptively searches for the optimal second translation vector.
@@ -608,13 +607,16 @@ def find_optimal_second_vector_adaptive(dimer, s1, min_angle=np.radians(25), max
     Candidate vectors are in the upper half of the xy-plane and are defined as:
          v(θ) = [cos(θ), sin(θ), 0].
     For each candidate angle in [min_angle, max_angle], the required displacement s2 is 
-    computed using `find_miminum_displacement` and the area A = s1 * s2 * sin(θ) is then calculated.
+    computed so that the molecule clears the whole neighbouring row, and the area
+    A = s1 * s2 * sin(θ) is then calculated. Cells in which the molecule overlaps with any
+    periodic image are skipped. If all angles are skipped, the grid search is used instead.
     
     The algorithm initially samples n_points uniformly over the interval, then refines the search
     about the current best candidate until the interval width is below `tolerance` or max_iterations
     is reached.
     
     Parameters:
+      mol (ase.Atoms): The molecule.
       dimer (ase.Atoms): The combined molecule (dimer).
       s1 (float): Displacement from creating the dimer along x-axis.
       min_angle (float): Minimum angle in radians (default 25°).
@@ -634,7 +636,9 @@ def find_optimal_second_vector_adaptive(dimer, s1, min_angle=np.radians(25), max
     theta_high = max_angle
     best_theta = None
     best_s2 = None
-    best_area = None
+    best_area = np.inf
+    pos = dimer.get_positions()
+    T1 = pos[len(mol):].mean(axis=0) - pos[:len(mol)].mean(axis=0)
     iteration = 0
     
     while (theta_high - theta_low) > tolerance and iteration < max_iterations:
@@ -643,12 +647,16 @@ def find_optimal_second_vector_adaptive(dimer, s1, min_angle=np.radians(25), max
         
         for theta in thetas:
             v_candidate = np.array([np.cos(theta), np.sin(theta), 0])
-            s2_candidate = find_miminum_displacement(dimer, None, v_candidate, vdw_array, displacement_version)
+            s2_candidate = _second_vector_displacement(mol, T1, v_candidate, vdw_array, displacement_version)
             area_candidate = s1 * s2_candidate * np.sin(theta)
+            # Contact distances are met exactly, so leave room for rounding.
+            if not lattice_is_clash_free(mol, T1, s2_candidate * v_candidate, vdw_array * (1 - 1e-9)):
+                area_candidate = np.inf
             candidate_infos.append((theta, s2_candidate, area_candidate))
         
         best_candidate = min(candidate_infos, key=lambda x: x[2])
-        best_theta, best_s2, best_area = best_candidate
+        if best_candidate[2] < best_area:
+            best_theta, best_s2, best_area = best_candidate
         index = np.argmin([info[2] for info in candidate_infos])
         
         if index == 0:
@@ -662,6 +670,10 @@ def find_optimal_second_vector_adaptive(dimer, s1, min_angle=np.radians(25), max
             theta_high = thetas[index + 1]
             
         iteration += 1
+
+    if best_theta is None:
+        return find_optimal_second_vector(mol, dimer, s1, min_angle=min_angle, max_angle=max_angle,
+                                          vdw_array=vdw_array, displacement_version=displacement_version)
 
     v_opt = np.array([np.cos(best_theta), np.sin(best_theta), 0])
     T2_opt = best_s2 * v_opt
