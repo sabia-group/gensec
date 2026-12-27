@@ -794,7 +794,8 @@ class Structure:
         #TODO: Update this function
         """Check if the configuration is stored in database
 
-        [description]
+        Only torsion angles are compared. Without torsions nothing counts
+        as known.
 
         Arguments:
             conf (TYPE): Description
@@ -809,6 +810,8 @@ class Structure:
         """
 
         mol_dict = dict(filter(lambda item: "t" in item[0], conf.items()))
+        if not mol_dict:
+            return False
         thresh = 5
         periodic_keys = []
         keys = []
