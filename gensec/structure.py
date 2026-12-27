@@ -73,6 +73,10 @@ class Structure:
                 self.mic = True
                 self.atoms.set_cell(self.pbc)
                 self.atoms.set_pbc(True)
+                # The clash checks use the cell of the molecules, not of the template.
+                for molecule in self.molecules:
+                    molecule.set_cell(self.pbc)
+                    molecule.set_pbc(True)
                 self.mu = None  # Parameter mu for exponential preconditioner
             
         if parameters["configuration"]["adsorption"]["activate"]:
@@ -81,7 +85,9 @@ class Structure:
             
             if parameters["configuration"]["adsorption"]["method"] == "surface":
                 self.adsorption_surface = True
-                self.adsorption_surface_Z = parameters["configuration"]["adsorption"]["surface"]
+                # "surface" is the older name of "surface_z" and wins if both are given.
+                adsorption = parameters["configuration"]["adsorption"]
+                self.adsorption_surface_Z = adsorption.get("surface", adsorption.get("surface_z", 0.0))
                 self.adsorption_surface_mols = parameters["configuration"]["adsorption"]["molecules"]
             elif parameters["configuration"]["adsorption"]["method"] == "point":
                 self.adsorption_surface = False

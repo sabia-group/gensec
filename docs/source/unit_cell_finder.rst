@@ -15,6 +15,44 @@ first-vector scan, adaptive search and radius multiplier. The parameter is
 currently spelled ``seperation_factor``. Angles in the JSON parameters are in
 degrees; the direct Python function arguments use radians.
 
+Random lattices
+---------------
+
+By default the finder always returns the tightest packing it finds, so every
+generated structure starts from the densest one-molecule lattice. Setting
+``random_lattice.activate`` draws a random lattice instead:
+
+.. code-block:: json
+
+   {
+     "unit_cell_finder": {
+       "min_angle": 20,
+       "max_angle": 90,
+       "random_lattice": {
+         "activate": true,
+         "area_factor": [1.0, 1.3],
+         "random_first_direction": true,
+         "max_tries": 50
+       }
+     }
+   }
+
+For each structure the finder first computes the reference area ``A_ref``
+that the default grid search gives. It then draws:
+
+* the direction of the first vector, uniformly in [0°, 180°) (kept along x if
+  ``random_first_direction`` is false);
+* the angle between the two vectors, uniformly in
+  [``min_angle``, ``max_angle``];
+* a target area ``f * A_ref`` with ``f`` uniform in ``area_factor``;
+* how the extra area is split between the two vectors.
+
+Draws that cannot reach the target area without overlaps, or whose cell makes
+the molecule overlap with any of its periodic images, are rejected and drawn
+again, up to ``max_tries`` times. Because tight targets are rejected more
+often, accepted areas lean towards the upper end of ``area_factor``. If no
+cell is found, the configuration is rejected like any other failed one.
+
 Using a known unit cell
 -----------------------
 
@@ -114,3 +152,16 @@ Python reference
    :returns: ``(mol_with_unit_cell, T1, T2)``: a copy of the input molecule
        with the selected cell and periodic boundaries, followed by its two
        in-plane cell vectors.
+
+.. py:function:: gensec.unit_cell_finder.random_unit_cell(mol, min_angle=np.radians(20), max_angle=np.pi/2, area_factor=(1.0, 1.3), random_first_direction=True, max_tries=50, z_cell_length=100, vdw_array=vdw_radii, displacement_version="full", reference_area=None, n_steps=36, rng=None)
+
+   Draw a random clash-free one-molecule cell whose area is
+   ``area_factor`` times the reference area. Angles in radians.
+
+   :returns: ``(mol_with_unit_cell, T1, T2)`` as for ``Unit_cell_finder``.
+   :raises ValueError: If no cell is found in ``max_tries`` draws.
+
+.. py:function:: gensec.unit_cell_finder.lattice_is_clash_free(mol, T1, T2, vdw_array=vdw_radii, n_images=2)
+
+   Return True if the molecule does not overlap with any periodic image
+   within ``n_images`` cells along each lattice vector.

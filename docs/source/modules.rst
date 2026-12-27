@@ -9,3 +9,6 @@ gensec
    supercell_finder
    structure
    contact_sampling
+   wall_relaxation
+   duplicates
+   plane_groups

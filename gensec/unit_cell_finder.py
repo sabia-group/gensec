@@ -269,6 +269,45 @@ def Unit_cell_finder(mol,
         
     
     vdw_array = vdw_radii * seperation_factor
+
+    if parameters is not None:
+        plane_groups = parameters["unit_cell_finder"].get("plane_groups", {})
+        if plane_groups.get("activate", False):
+            from gensec.plane_groups import plane_group_cell
+            chirality = plane_groups["chirality"]
+            layer, _ = plane_group_cell(
+                mol,
+                groups=plane_groups["groups"],
+                weights=plane_groups.get("weights"),
+                chiral=None if chirality == "auto" else chirality == "chiral",
+                area_factor=plane_groups["area_factor"],
+                min_angle=min_angle,
+                max_angle=max_angle,
+                ratio_range=plane_groups["ratio_range"],
+                max_tries=plane_groups["max_tries"],
+                max_area_ratio=plane_groups["max_area_ratio"],
+                special_positions=plane_groups["special_positions"],
+                special_probability=plane_groups["special_probability"],
+                symmetry_tolerance=plane_groups["symmetry_tolerance"],
+                z_cell_length=z_cell_length,
+                vdw_array=vdw_array,
+            )
+            return layer, layer.cell[0].copy(), layer.cell[1].copy()
+
+        random_lattice = parameters["unit_cell_finder"].get("random_lattice", {})
+        if random_lattice.get("activate", False):
+            return random_unit_cell(
+                mol,
+                min_angle=min_angle,
+                max_angle=max_angle,
+                area_factor=random_lattice["area_factor"],
+                random_first_direction=random_lattice["random_first_direction"],
+                max_tries=random_lattice["max_tries"],
+                z_cell_length=z_cell_length,
+                vdw_array=vdw_array,
+                displacement_version=displacement_version,
+                n_steps=n_steps,
+            )
     
     # TODO: Investigate the performance of different methods. Currently we are only using basic grid search. 
     # While there is an adaptive implementation, it only really makes sense for a fixed first vector. 
@@ -370,6 +409,146 @@ def Unit_cell_finder(mol,
     mol_with_unit_cell.pbc = True
     
     return mol_with_unit_cell, T1, T2
+
+
+def lattice_is_clash_free(mol, T1, T2, vdw_array=vdw_radii, n_images=2):
+    """
+    Checks that a molecule does not overlap with its periodic images.
+
+    All images mol + n*T1 + m*T2 with |n|, |m| <= n_images (except n = m = 0)
+    are compared with the molecule. Two atoms overlap when their distance is
+    smaller than the sum of their vdW radii.
+
+    Parameters:
+      mol (ase.Atoms): The molecule in the cell.
+      T1, T2 (np.ndarray): In-plane lattice vectors.
+      vdw_array (np.ndarray): vdW radii indexed by atomic number.
+      n_images (int): How many images to check along each lattice vector.
+
+    Returns:
+      bool: True if no atom of the molecule overlaps with any image.
+    """
+    pos = mol.get_positions()
+    radii = vdw_array[np.array(mol.get_atomic_numbers(), dtype=int)]
+    min_dist_sq = np.add.outer(radii, radii) ** 2
+    diff = pos[:, np.newaxis, :] - pos[np.newaxis, :, :]
+    for n in range(-n_images, n_images + 1):
+        for m in range(-n_images, n_images + 1):
+            if n == 0 and m == 0:
+                continue
+            shift = n * np.asarray(T1) + m * np.asarray(T2)
+            dist_sq = np.sum((diff - shift) ** 2, axis=-1)
+            if np.any(dist_sq < min_dist_sq):
+                return False
+    return True
+
+
+def _second_vector_displacement(mol, T1, v2, vdw_array, displacement_version):
+    """Smallest step along v2 that clears the row {mol - T1, mol, mol + T1}."""
+    row = mol.copy()
+    for sign in (-1, 1):
+        image = mol.copy()
+        image.translate(sign * np.asarray(T1))
+        row += image
+    return find_miminum_displacement(mol, row, v2, vdw_array, displacement_version)
+
+
+def random_unit_cell(mol,
+                     min_angle=np.radians(20),
+                     max_angle=np.pi / 2,
+                     area_factor=(1.0, 1.3),
+                     random_first_direction=True,
+                     max_tries=50,
+                     z_cell_length=100,
+                     vdw_array=vdw_radii,
+                     displacement_version="full",
+                     reference_area=None,
+                     n_steps=36,
+                     rng=None):
+    """
+    Draws a random one-molecule unit cell instead of the closest packing.
+
+    The cell is built in four steps:
+      1. The direction of the first vector is drawn uniformly in [0, pi)
+         (or kept along x when random_first_direction is False), and the
+         angle between the two vectors uniformly in [min_angle, max_angle].
+      2. A target area A = f * A_ref is drawn with f uniform in area_factor.
+         A_ref is the close-packed area that the default grid search finds
+         (T1 along x, best angle in [min_angle, max_angle]), so f is a density
+         ratio relative to the usual Unit_cell_finder result.
+      3. The close-packed area A_dir for the two drawn directions is found
+         from the smallest clash-free steps along both vectors. If A < A_dir,
+         these directions cannot reach the target density and new ones are
+         drawn. Otherwise the extra area is split at random: |T1| grows by
+         (A / A_dir)**u with u uniform in [0, 1], and |T2| takes the rest.
+      4. The cell is kept only if |T2| still clears the row along T1 and the
+         molecule does not overlap with any of its periodic images; otherwise
+         new values are drawn. Because tight targets are rejected more often,
+         accepted areas lean towards the upper end of area_factor.
+
+    Parameters:
+      mol (ase.Atoms): The oriented molecule.
+      min_angle, max_angle (float): Range of the angle between T1 and T2 (radians).
+      area_factor (sequence of two floats): Range of A / A0, both >= 1.
+      random_first_direction (bool): Draw the direction of T1 at random.
+      max_tries (int): Number of draws before giving up.
+      z_cell_length (float): Length of the third cell vector.
+      vdw_array (np.ndarray): vdW radii indexed by atomic number.
+      displacement_version (str): Passed to find_miminum_displacement.
+      reference_area (float): A_ref; computed with the grid search if None.
+      n_steps (int): Grid points for computing A_ref.
+      rng (np.random.Generator): Random number generator (default: a new one).
+
+    Returns:
+      mol_with_unit_cell (ase.Atoms): The molecule with the drawn cell.
+      T1, T2 (np.ndarray): The lattice vectors.
+
+    Raises:
+      ValueError: If no clash-free cell is found in max_tries draws.
+    """
+    if rng is None:
+        rng = np.random.default_rng()
+    f_min, f_max = float(area_factor[0]), float(area_factor[1])
+    if f_min < 1.0 or f_max < f_min:
+        raise ValueError("area_factor must be [min, max] with 1 <= min <= max.")
+
+    if reference_area is None:
+        dimer, s1_ref = create_dimer(mol, np.array([1.0, 0.0, 0.0]), vdw_array, displacement_version)
+        _, _, _, reference_area = find_optimal_second_vector(
+            mol, dimer, s1_ref, min_angle=min_angle, max_angle=max_angle,
+            n_steps=n_steps, vdw_array=vdw_array, displacement_version=displacement_version)
+
+    for _ in range(max_tries):
+        target_area = rng.uniform(f_min, f_max) * reference_area
+        phi1 = rng.uniform(0.0, np.pi) if random_first_direction else 0.0
+        theta = rng.uniform(min_angle, max_angle)
+        v1 = np.array([np.cos(phi1), np.sin(phi1), 0.0])
+        v2 = np.array([np.cos(phi1 + theta), np.sin(phi1 + theta), 0.0])
+
+        s1_min = find_miminum_displacement(mol, mol, v1, vdw_array, displacement_version)
+        s2_min = _second_vector_displacement(mol, s1_min * v1, v2, vdw_array, displacement_version)
+        area_close = s1_min * s2_min * np.sin(theta)
+        if area_close <= 0 or target_area < area_close:
+            continue
+
+        stretch_1 = (target_area / area_close) ** rng.uniform(0.0, 1.0)
+        T1 = stretch_1 * s1_min * v1
+        # A longer T1 changes which steps along v2 are free, so recompute.
+        s2_free = _second_vector_displacement(mol, T1, v2, vdw_array, displacement_version)
+        s2 = target_area / (np.linalg.norm(T1) * np.sin(theta))
+        if s2 < s2_free:
+            continue
+        T2 = s2 * v2
+
+        if lattice_is_clash_free(mol, T1, T2, vdw_array):
+            mol_with_unit_cell = mol.copy()
+            mol_with_unit_cell.cell[0] = T1
+            mol_with_unit_cell.cell[1] = T2
+            mol_with_unit_cell.cell[2] = np.array([0, 0, z_cell_length])
+            mol_with_unit_cell.pbc = True
+            return mol_with_unit_cell, T1, T2
+
+    raise ValueError(f"No clash-free random unit cell found in {max_tries} tries.")
 
 
 def gen_base_sheet(mol, substrate, safety_factor=1.05, num_mol=1):
