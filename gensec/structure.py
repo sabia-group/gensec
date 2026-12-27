@@ -85,7 +85,9 @@ class Structure:
             
             if parameters["configuration"]["adsorption"]["method"] == "surface":
                 self.adsorption_surface = True
-                self.adsorption_surface_Z = parameters["configuration"]["adsorption"]["surface"]
+                # "surface" is the older name of "surface_z" and wins if both are given.
+                adsorption = parameters["configuration"]["adsorption"]
+                self.adsorption_surface_Z = adsorption.get("surface", adsorption.get("surface_z", 0.0))
                 self.adsorption_surface_mols = parameters["configuration"]["adsorption"]["molecules"]
             elif parameters["configuration"]["adsorption"]["method"] == "point":
                 self.adsorption_surface = False

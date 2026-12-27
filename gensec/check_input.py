@@ -172,8 +172,10 @@ def Check_input(parameters):
                     parameters["configuration"]["adsorption"]["range"] = [3, 4]
                     print("Range for adsorption not given. Set to default values [3, 5].")
                 if "surface_z" not in parameters["configuration"]["adsorption"]:
-                    parameters["configuration"]["adsorption"]["surface_z"] = 0.0
-                    print("No surface z value given. Set to default value 0.0.")
+                    # "surface" is the older name of this key.
+                    surface_z = parameters["configuration"]["adsorption"].get("surface", 0.0)
+                    parameters["configuration"]["adsorption"]["surface_z"] = surface_z
+                    print(f"No surface z value given. Set to {surface_z}.")
                 if "molecules" not in parameters["configuration"]["adsorption"]:
                     parameters["configuration"]["adsorption"]["molecules"] = "all"
                     print("No number of molecules given. Set to default value 1.")
