@@ -318,6 +318,17 @@ def _append_labeled_round(round_db_path, global_db_path):
         dest.write(atoms, data=data)
 
 
+def _rows_in_test_set(source_db_path, test_db_path):
+    """Return the ids of the source rows whose structure is in the test set."""
+
+    def key(row):
+        # Adding 0.0 turns -0.0 into 0.0
+        return row.numbers.tobytes(), (np.round(row.positions, 6) + 0.0).tobytes(), (np.round(row.cell, 6) + 0.0).tobytes()
+
+    test_keys = {key(row) for row in ase.db.connect(test_db_path).select()}
+    return {row.id for row in ase.db.connect(source_db_path).select() if key(row) in test_keys}
+
+
 def _build_train_pool_db(source_db_path, exclude_ids, out_db_path):
     """Build the pool used for training batches, excluding fixed test rows.
 
@@ -766,8 +777,16 @@ def _ensure_fixed_test_set(
             _append_labeled_round(test_labeled_db, global_labeled_db)
             print(f"[training] Initialized global_labeled_db from existing test set.")
 
-        if not os.path.exists(train_pool_db):
-            source_db = labeled_source_db or fps_db_path
+        if labeled_source_db:
+            # A pool from a run without external labels has no labels, and the ids
+            # stored in the test set then belong to another database.
+            if not os.path.exists(train_pool_db) or not all(
+                "REF_energy" in row.data for row in ase.db.connect(train_pool_db).select()
+            ):
+                _build_train_pool_db(
+                    labeled_source_db, _rows_in_test_set(labeled_source_db, test_labeled_db), train_pool_db)
+        elif not os.path.exists(train_pool_db):
+            source_db = fps_db_path
             test_ids = []
             for row in ase.db.connect(test_labeled_db).select():
                 data = dict(row.data) if row.data else {}
@@ -843,7 +862,9 @@ def _ensure_fixed_test_set(
         _write_extxyz_from_db(test_easy_db, test_easy_extxyz)
         if os.path.abspath(labeled_source_db) != os.path.abspath(global_labeled_db):
             _append_labeled_round(test_labeled_db, global_labeled_db)
-        _build_train_pool_db(labeled_source_db, chosen_ids, train_pool_db)
+        # The same structure can be in the source more than once.
+        exclude_ids = set(chosen_ids) | _rows_in_test_set(labeled_source_db, test_labeled_db)
+        _build_train_pool_db(labeled_source_db, exclude_ids, train_pool_db)
     else:
         print(f"[training] Preparing fixed test set from FPS pool: {fps_db_path}.")
         fps_conn = ase.db.connect(fps_db_path)

@@ -6,6 +6,7 @@ model file, and a calculator class that returns EMT energies with an offset.
 import json
 import os
 import random
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -313,6 +314,30 @@ def test_loop_with_labels_from_an_earlier_run(training_parameters, fake_mace, na
     test, train = _external(training_parameters, name)
     assert len(test) == 5
     assert sorted(test + train) == list(range(30))
+
+
+def test_repeated_test_structures_are_not_used_for_training(training_parameters, fake_mace):
+    _database("labels.db", 30, labeled=True)
+    test, train = _external(training_parameters, "labels.db")  # writes the same 30 structures again
+    assert len(test) == 5
+    assert not set(test) & set(train)
+
+
+def test_labels_of_a_normal_run_with_its_test_set(training_parameters, fake_mace):
+    """Start again with the labels and the test set of a run that labelled its own structures."""
+    _database("fps.db", 75)
+    training.run_training_pipeline(training_parameters(loop_activate=True, test_set_size=5), "fps.db")
+    test = _numbers("db_labeled_test.db")
+    Path("training_state.json").unlink()
+    shutil.rmtree("training_round_001")
+    Path("supporting/calc.py").unlink()
+    training.run_training_pipeline(training_parameters(
+        loop_activate=True, test_set_size=5, loop_use_external_labeled_db=True), "fps.db")
+    assert _numbers("db_labeled_test.db") == test
+    train = _numbers("training_round_001/db_labeled_cumulative_001.db")
+    assert len(train) == 60 and not set(test) & set(train)
+    for atoms in read("training_round_001/mace_dataset_train.extxyz", ":"):
+        assert "REF_energy" in atoms.info
 
 
 def test_phase_2(training_parameters, fake_mace, monkeypatch):
