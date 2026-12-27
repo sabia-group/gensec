@@ -26,8 +26,6 @@ def _count(name="db_generated"):
     return connect(name + ".db").count()
 
 
-@pytest.mark.xfail(strict=True, raises=UnboundLocalError,
-                   reason="known bug: generation without a fixed frame uses an undefined fixed_frame_sheet")
 def test_molecule_without_fixed_frame(workdir, make_parameters):
     _run(make_parameters())
     assert _count() == 3

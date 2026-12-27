@@ -124,6 +124,7 @@ class Protocol:
             else:
                 structure = Structure(parameters)
                 fixed_frame = Fixed_frame(parameters)
+                fixed_frame_sheet = fixed_frame
                 # Check if we have a base sheet we want to work with or if we need to create one from a unit cell. Only supposed to be used to chcek for clashes with the configured structure.
                 if parameters["fixed_frame"]["activate"]:
                     if not parameters["fixed_frame"]["is_unit_cell"]:
