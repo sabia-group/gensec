@@ -63,9 +63,10 @@ def test_defaults_of_a_minimal_input(workdir):
         assert json.load(handle) == checked
 
 
-@pytest.mark.xfail(strict=True, raises=KeyError, reason="known bug: the default orientations block has no 'values'")
-def test_minimal_input_can_be_sampled(workdir):
-    checked = Check_input(_generate_parameters())
+@pytest.mark.parametrize("changes", [{}, {"number_of_replicas": 2}, {"configuration": {"orientations": {"activate": True}}}])
+def test_minimal_input_can_be_sampled(workdir, changes):
+    checked = Check_input(_generate_parameters(**changes))
+    assert checked["configuration"]["orientations"]["values"] == "random"
     Structure(checked).create_configuration(checked)
 
 
