@@ -226,11 +226,6 @@ def test_set_structure_positions(build):
     np.testing.assert_allclose(structure.atoms_object().positions, target.positions)
 
 
-NO_ACTIVATE = pytest.mark.xfail(
-    strict=True, raises=KeyError, reason="known bug: blocks without 'activate', such as 'clashes', are not skipped")
-
-
-@NO_ACTIVATE
 def test_order_of_the_configuration_blocks_does_not_matter(build):
     structure, parameters = build()
     blocks = parameters["configuration"]
@@ -238,7 +233,6 @@ def test_order_of_the_configuration_blocks_does_not_matter(build):
     structure.create_configuration(parameters)
 
 
-@NO_ACTIVATE
 def test_nothing_to_sample_stops_the_run(build):
     structure, parameters = build(configuration={"orientations": {"activate": False}, "coms": {"activate": False}})
     with pytest.raises(SystemExit):

@@ -360,7 +360,7 @@ class Structure:
 
         coms, c = make_com(self, parameters, label=0)
         
-        if not any(parameters["configuration"][i]["activate"] for i in parameters["configuration"]):
+        if not any(block.get("activate", False) for block in parameters["configuration"].values()):
             print("Nothing to sample")
             sys.exit(0)
             
