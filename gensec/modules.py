@@ -807,31 +807,14 @@ def adsorption_surface(structure, fixed_frame):
     zz = structure.adsorption_surface_Z
     rr = structure.adsorption_range
 
-    if structure.adsorption_surface_mols == "all":
-        ready = True
-        for molecule in structure.molecules:
-            distances = molecule.get_positions()[:, -1] - zz
-            # print(distances)
-            if all(z > 0 for z in distances):
-                check = [x for x in distances if rr[0] <= x <= rr[1]]
-                # print(check)
-                if len(check) < 1:
-                    ready = False
-                    return False
-            else:
-                return False
+    def in_range(molecule):
+        distances = molecule.get_positions()[:, -1] - zz
+        return all(z > 0 for z in distances) and any(rr[0] <= z <= rr[1] for z in distances)
 
-        return ready
+    if structure.adsorption_surface_mols == "all":
+        return all(in_range(molecule) for molecule in structure.molecules)
     elif structure.adsorption_surface_mols == "one":
-        ready = False
-        for molecule in structure.molecules:
-            distances = molecule.get_positions()[:, -1] - zz
-            # print(distances)
-            check = [x for x in distances if rr[0] <= x <= rr[1]]
-            # print(check)
-            if len(check) < 1:
-                ready = True
-                return True
+        return any(in_range(molecule) for molecule in structure.molecules)
 
 
 def clashes_with_fixed_frame(structure, fixed_frame):

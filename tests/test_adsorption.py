@@ -60,8 +60,7 @@ def test_surface_filter_rejects_a_molecule_that_crosses_the_plane():
     assert not adsorption_surface(structure, None)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug: 'one' accepts when a molecule is out of range and rejects otherwise")
-@pytest.mark.parametrize("heights, expected", [([4.5, 4.2], True), ([9.0, 9.0], False)])
+@pytest.mark.parametrize("heights, expected", [([4.5, 4.2], True), ([4.5, 9.0], True), ([9.0, 4.5], True), ([9.0, 9.0], False)])
 def test_surface_filter_one_molecule(heights, expected):
     assert bool(adsorption_surface(_structure(heights, "one"), None)) is expected
 
